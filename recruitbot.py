@@ -1,18 +1,42 @@
 """Ethic Core — fair, skills-first hiring assistant (Streamlit)."""
 import html
+import os
 import re
 import sqlite3
-from datetime import date, time
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 import docx
 import pandas as pd
 import streamlit as st
 from PyPDF2 import PdfReader
 
+from mailer import EmailError, Interview, MailConfig, send_interview_confirmation
+
 st.set_page_config(page_title="Ethic Core · Talent Intelligence Platform", page_icon=":material/hexagon:", layout="wide")
 
 CAREERS_URL = "https://www.iconma.com/career"
 LINKEDIN_URL = "https://www.linkedin.com/in/ethicruit/"
+
+
+def setting(name, default=""):
+    """Read a setting from .streamlit/secrets.toml, falling back to environment variables (e.g. on Render)."""
+    try:
+        value = st.secrets.get(name)
+    except Exception:  # no secrets file
+        value = None
+    return str(value or os.environ.get(name, default)).strip()
+
+
+MAIL = MailConfig(address=setting("GMAIL_ADDRESS"), app_password=setting("GMAIL_APP_PASSWORD").replace(" ", ""),
+                  recruiter=setting("RECRUITER_EMAIL"),
+                  from_name=setting("MAIL_FROM_NAME", "Ethic Core Recruiting"))
+TZ_NAME = setting("TIMEZONE", "America/Los_Angeles")
+try:
+    TZ = ZoneInfo(TZ_NAME)
+except Exception:
+    TZ_NAME, TZ = "UTC", ZoneInfo("UTC")
+INTERVIEW_MODES = ["Video call", "Phone call", "On-site"]
 
 
 # ===============================
@@ -190,6 +214,8 @@ footer, [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { displa
 /* ---------- Buttons, inputs, forms ---------- */
 .stButton button, .stFormSubmitButton button, .stDownloadButton button, .stLinkButton a { border-radius: 10px; font-weight: 600; }
 [data-testid="stForm"] { background: #fff; border-radius: 18px; padding: 22px; }
+/* Streamlit's "Press Enter to submit form" hint overlaps typed text in narrow inputs */
+[data-testid="InputInstructions"] { display: none !important; }
 .mm { display: flex; align-items: center; gap: 14px; }
 .mm-bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,.08); margin-top: 14px; overflow: hidden; }
 .mm-bar div { height: 100%; border-radius: 99px; }
@@ -197,10 +223,33 @@ footer, [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { displa
 .side-card .chip-miss { background: rgba(239,68,68,.13); color: #fca5a5; border-color: rgba(239,68,68,.3); }
 .mm-score { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 
+/* ---------- Candidate list ---------- */
+.chead, .crow { display: grid; grid-template-columns: 26px 38px minmax(170px, 1.2fr) 2fr 56px; align-items: center; gap: 14px; }
+.chead { padding: 0 16px 4px; font-size: .7rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; }
+.chead .r, .cadded { text-align: right; }
+.crow { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px 16px; margin: 5px 0;
+        transition: border-color .15s ease, box-shadow .15s ease; }
+.crow:hover { border-color: #c7d2fe; box-shadow: 0 6px 16px -10px rgba(15,23,42,.18); }
+.crow .avatar { width: 38px; height: 38px; border-radius: 11px; font-size: .82rem; }
+.cnum { font-size: .82rem; font-weight: 600; color: #94a3b8; }
+.cmain { min-width: 0; }
+.cname { font-weight: 600; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmail { font-size: .82rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cskills .chip { margin-bottom: 3px; }
+.cadded { font-size: .8rem; color: #64748b; }
+@media (max-width: 900px) { .chead, .crow { grid-template-columns: 22px 34px 1fr; } .cskills, .cadded, .chead span:nth-child(n+4) { display: none; } }
+
 /* ---------- Interviews ---------- */
 .iv { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
-      padding: 12px 14px; margin-bottom: 10px; transition: border-color .15s ease; }
+      padding: 12px 14px; margin: 5px 0; transition: border-color .15s ease; }
 .iv:hover { border-color: #c7d2fe; }
+/* Delete-interview button: square icon button, no dropdown chevron */
+.stMainBlockContainer [data-testid="stPopoverButton"] { height: 44px; width: 44px; min-width: 44px; padding: 0;
+          border-radius: 12px; color: #94a3b8; background: #fff; border: 1px solid #e2e8f0; }
+.stMainBlockContainer [data-testid="stPopoverButton"]:hover { color: #dc2626; border-color: #fecaca; background: #fef2f2; }
+.stMainBlockContainer [data-testid="stPopoverButton"] > div { width: 100%; justify-content: center; }
+.stMainBlockContainer [data-testid="stPopoverButton"] > div > div:last-child { display: none; }
+.stMainBlockContainer [data-testid="stPopoverButton"] [data-testid="stMarkdownContainer"] { width: auto; }
 .iv-date { width: 52px; height: 52px; border-radius: 12px; background: #eef2ff; color: #4f46e5; display: flex;
            flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; }
 .iv-date span { font-size: .62rem; font-weight: 700; letter-spacing: .1em; }
@@ -243,6 +292,14 @@ def get_conn() -> sqlite3.Connection:
     conn.execute("""CREATE TABLE IF NOT EXISTS interviews
                     (id INTEGER PRIMARY KEY AUTOINCREMENT,
                      candidate_email TEXT, interview_date TEXT, interview_time TEXT)""")
+    if "created_at" not in {row[1] for row in conn.execute("PRAGMA table_info(candidates)")}:
+        conn.execute("ALTER TABLE candidates ADD COLUMN created_at TEXT")
+    # Columns added for email confirmations; older databases get them on first start.
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(interviews)")}
+    for column, kind in [("candidate_name", "TEXT"), ("duration_min", "INTEGER"), ("mode", "TEXT"),
+                         ("location", "TEXT"), ("notes", "TEXT"), ("email_status", "TEXT")]:
+        if column not in existing:
+            conn.execute(f"ALTER TABLE interviews ADD COLUMN {column} {kind}")
     conn.commit()
     return conn
 
@@ -251,15 +308,56 @@ conn = get_conn()
 
 
 def add_candidate_to_db(candidate):
-    conn.execute("INSERT INTO candidates (name, email, skills, parsed_resume) VALUES (?, ?, ?, ?)",
-                 (candidate["name"], candidate["email"],
-                  ", ".join(candidate["skills"]) or "Not Found", candidate["parsed_resume"]))
+    """Insert a candidate, or update the existing record when the same email is uploaded again."""
+    values = (candidate["name"], ", ".join(candidate["skills"]) or "Not Found", candidate["parsed_resume"],
+              datetime.now(TZ).isoformat(timespec="minutes"))
+    existing = None
+    if candidate["email"] != "Not Found":
+        existing = conn.execute("SELECT MAX(id) FROM candidates WHERE lower(email) = lower(?)",
+                                (candidate["email"],)).fetchone()[0]
+    if existing:
+        conn.execute("UPDATE candidates SET name = ?, skills = ?, parsed_resume = ?, created_at = ? WHERE id = ?",
+                     (*values, existing))
+    else:
+        conn.execute("INSERT INTO candidates (name, skills, parsed_resume, created_at, email) VALUES (?, ?, ?, ?, ?)",
+                     (*values, candidate["email"]))
     conn.commit()
 
 
-def schedule_interview(email, interview_date, interview_time):
-    conn.execute("INSERT INTO interviews (candidate_email, interview_date, interview_time) VALUES (?, ?, ?)",
-                 (email, interview_date, interview_time))
+def load_candidates() -> pd.DataFrame:
+    """One row per person: the latest record for each email (records without an email are kept as-is)."""
+    df = pd.read_sql_query("SELECT id, name, email, skills, created_at FROM candidates ORDER BY id DESC", conn)
+    df["person"] = df.apply(lambda r: f"id:{r.id}" if r.email in (None, "", "Not Found") else r.email.lower(), axis=1)
+    df = df.drop_duplicates("person", keep="first").reset_index(drop=True)
+    df["skill_list"] = df["skills"].apply(split_skills)
+    return df
+
+
+def delete_candidate(person):
+    if person.startswith("id:"):
+        conn.execute("DELETE FROM candidates WHERE id = ?", (int(person[3:]),))
+    else:
+        conn.execute("DELETE FROM candidates WHERE lower(email) = ?", (person,))
+    conn.commit()
+
+
+def schedule_interview(iv: Interview) -> int:
+    cur = conn.execute(
+        "INSERT INTO interviews (candidate_email, interview_date, interview_time, candidate_name, duration_min, "
+        "mode, location, notes, email_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (iv.candidate_email, iv.start.date().isoformat(), iv.start.strftime("%H:%M"), iv.candidate_name,
+         iv.duration_min, iv.mode, iv.location, iv.notes, "pending"))
+    conn.commit()
+    return cur.lastrowid
+
+
+def delete_interview(interview_id):
+    conn.execute("DELETE FROM interviews WHERE id = ?", (interview_id,))
+    conn.commit()
+
+
+def set_email_status(interview_id, status):
+    conn.execute("UPDATE interviews SET email_status = ? WHERE id = ?", (status, interview_id))
     conn.commit()
 
 
@@ -487,10 +585,11 @@ with st.sidebar:
 has_resume = bool(st.session_state.get("candidate"))
 has_jd = bool(st.session_state.get("jd_text", "").strip())
 today = date.today().isoformat()
-n_candidates = scalar("SELECT COUNT(*) FROM candidates")
+people = load_candidates()
+n_candidates = len(people)
 n_interviews = scalar("SELECT COUNT(*) FROM interviews")
 n_upcoming = scalar("SELECT COUNT(*) FROM interviews WHERE interview_date >= ?", (today,))
-skill_counts = [len(split_skills(s)) for (s,) in conn.execute("SELECT skills FROM candidates")]
+skill_counts = [len(x) for x in people["skill_list"]]
 avg_skills = f"{sum(skill_counts) / len(skill_counts):.1f}" if skill_counts else "—"
 
 render(f"""
@@ -563,68 +662,154 @@ with tab_schedule:
     form_col, list_col = st.columns([1, 1.15], gap="large")
     with form_col:
         with st.form("schedule_form", border=True):
-            section_header("Book an interview", "Reserve a slot with a recruiter")
+            section_header("Book an interview", "The candidate gets an email confirmation and calendar invite")
             candidate = st.session_state.get("candidate") or {}
             default_email = candidate.get("email", "") if candidate.get("email") != "Not Found" else ""
+            default_name = candidate.get("name", "") if candidate.get("name") != "Not Found" else ""
+            cand_name = st.text_input("Candidate name", value=default_name, placeholder="Jane Doe")
             email = st.text_input("Candidate email", value=default_email, placeholder="name@company.com")
-            c1, c2 = st.columns(2)
+            c1, c2, c3 = st.columns([1.2, 1, 1])
             interview_date = c1.date_input("Date", min_value=date.today())
-            interview_time = c2.time_input("Time", value=time(10, 0), step=1800)
+            interview_time = c2.time_input("Time", value=time(10, 0), step=900)
+            duration = c3.selectbox("Duration", [30, 45, 60, 90], format_func=lambda m: f"{m} min")
+            m1, m2 = st.columns([1, 2])
+            mode = m1.selectbox("Format", INTERVIEW_MODES)
+            location = m2.text_input("Meeting link, phone or address",
+                                     placeholder="https://meet.google.com/… or office address")
+            notes = st.text_area("Notes for the candidate (optional)", height=80,
+                                 placeholder="e.g. Please bring your portfolio. 2 panelists will join.")
+            send_email = st.checkbox("Email confirmation + calendar invite to the candidate",
+                                     value=MAIL.ready, disabled=not MAIL.ready)
+            st.caption(f"Times are in **{TZ_NAME}**." + ("" if MAIL.ready else
+                       " Email isn't set up yet, so bookings are saved without sending an email."))
             submitted = st.form_submit_button("Confirm booking", type="primary", icon=":material/event_available:",
                                               width="stretch")
         if submitted:
+            start_at = datetime.combine(interview_date, interview_time, tzinfo=TZ)
             if not re.fullmatch(r"[\w\.+-]+@[\w-]+\.[\w\.-]+", email.strip()):
                 st.error("Please enter a valid email address.", icon=":material/error:")
+            elif start_at <= datetime.now(TZ):
+                st.error("That time has already passed — pick a time in the future.", icon=":material/error:")
             else:
-                schedule_interview(email.strip(), interview_date.isoformat(), interview_time.strftime("%H:%M"))
-                st.success(f"Interview booked for **{interview_date:%a, %d %b %Y}** at **{interview_time:%H:%M}**",
-                           icon=":material/check_circle:")
+                iv = Interview(candidate_email=email.strip(), candidate_name=cand_name.strip(), start=start_at,
+                               duration_min=duration, mode=mode, location=location.strip(), notes=notes.strip())
+                interview_id = schedule_interview(iv)
+                when = f"**{interview_date:%a, %d %b %Y}** at **{interview_time:%H:%M}**"
+                if send_email:
+                    with st.spinner("Sending confirmation email…"):
+                        try:
+                            send_interview_confirmation(iv, MAIL)
+                        except EmailError as exc:
+                            set_email_status(interview_id, "failed")
+                            st.warning(f"Interview booked for {when}, but the email wasn't sent: {exc}",
+                                       icon=":material/warning:")
+                        else:
+                            set_email_status(interview_id, "sent")
+                            st.success(f"Interview booked for {when}. Confirmation sent to **{iv.candidate_email}**.",
+                                       icon=":material/mark_email_read:")
+                else:
+                    set_email_status(interview_id, "not sent")
+                    st.success(f"Interview booked for {when}.", icon=":material/check_circle:")
 
     with list_col:
         upcoming = conn.execute(
-            "SELECT candidate_email, interview_date, interview_time FROM interviews "
-            "WHERE interview_date >= ? ORDER BY interview_date, interview_time LIMIT 8", (today,)).fetchall()
-        section_header("Upcoming interviews", f"{n_upcoming} scheduled from today")
+            "SELECT id, candidate_email, candidate_name, interview_date, interview_time, duration_min, mode, email_status "
+            "FROM interviews WHERE interview_date >= ? ORDER BY interview_date, interview_time LIMIT 8",
+            (date.today().isoformat(),)).fetchall()
+        section_header("Upcoming interviews", f"{len(upcoming)} scheduled from today")
         if not upcoming:
             empty_state("calendar", "Nothing scheduled", "Confirmed bookings will appear here.")
         else:
-            cards = ""
-            for iv_email, iv_date, iv_time in upcoming:
+            badges = {"sent": ("good", "Email sent"), "failed": ("low", "Email failed"),
+                      "not sent": ("mid", "Not emailed"), "pending": ("mid", "Not emailed")}
+            for iv_id, iv_email, iv_name, iv_date, iv_time, iv_dur, iv_mode, iv_status in upcoming:
                 d = date.fromisoformat(iv_date)
-                cards += f"""<div class="iv"><div class="iv-date"><span>{d:%b}</span><b>{d.day}</b></div>
-                             <div class="iv-body"><div class="iv-email">{html.escape(iv_email)}</div>
-                             <div class="iv-meta">{icon("clock", 13)} {d:%A} · {html.escape(iv_time)}</div></div>
-                             <span class="badge badge-good">Confirmed</span></div>"""
-            render(cards)
+                tone, label = badges.get(iv_status or "", ("good", "Confirmed"))
+                who = iv_name or iv_email
+                extra = " · ".join(html.escape(str(x)) for x in
+                                   [f"{iv_dur} min" if iv_dur else "", iv_mode or ""] if x)
+                card_col, del_col = st.columns([14, 1.4], gap="small", vertical_alignment="center")
+                with card_col:
+                    render(f"""<div class="iv"><div class="iv-date"><span>{d:%b}</span><b>{d.day}</b></div>
+                               <div class="iv-body"><div class="iv-email">{html.escape(who)}</div>
+                               <div class="iv-meta">{icon("clock", 13)} {d:%A} · {html.escape(iv_time)}
+                               {(" · " + extra) if extra else ""}</div></div>
+                               <span class="badge badge-{tone}">{label}</span></div>""")
+                with del_col:
+                    with st.popover(":material/delete:", help="Remove this interview", key=f"ivpop_{iv_id}"):
+                        st.markdown(f"**Remove this interview?**  \n{who} · {d:%a, %d %b} at {iv_time}")
+                        st.caption("This only removes it from the list — no email is sent to the candidate.")
+                        if st.button("Yes, remove", key=f"ivdel_{iv_id}", type="primary",
+                                     icon=":material/delete:", width="stretch"):
+                            delete_interview(iv_id)
+                            st.toast(f"Removed the interview with {who}", icon=":material/delete:")
+                            st.rerun()
 
 
 # ===============================
 # CANDIDATES TAB
 # ===============================
 with tab_db:
-    df = pd.read_sql_query(
-        "SELECT id AS ID, name AS Name, email AS Email, skills AS Skills FROM candidates ORDER BY id DESC", conn)
-    head_col, search_col, export_col = st.columns([1.4, 1.4, 0.6], vertical_alignment="center")
+    head_col, search_col, sort_col, export_col = st.columns([1.3, 1.4, 0.8, 0.65], vertical_alignment="center")
     with head_col:
-        section_header("Candidate database", f"{len(df)} profiles parsed")
+        section_header("Candidate database", f"{len(people)} {'person' if len(people) == 1 else 'people'}")
     with search_col:
         search = st.text_input("Search", placeholder="Search name, email or skill…",
                                icon=":material/search:", label_visibility="collapsed")
-    with export_col:
-        st.download_button("Export CSV", df.to_csv(index=False), "candidates.csv", "text/csv",
-                           icon=":material/download:", width="stretch", disabled=df.empty)
+    with sort_col:
+        sort_by = st.selectbox("Sort", ["Newest first", "Oldest first", "Name A–Z", "Most skills"],
+                               label_visibility="collapsed")
 
-    if df.empty:
-        empty_state("inbox", "No candidates yet", "Parsed resumes will be listed here.")
+    view = people.copy()
+    if search:
+        q = search.lower()
+        view = view[view.apply(lambda r: q in f"{r['name']} {r.email} {r.skills}".lower(), axis=1)]
+    if sort_by == "Oldest first":
+        view = view.iloc[::-1]
+    elif sort_by == "Name A–Z":
+        view = view.sort_values("name", key=lambda c: c.fillna("").str.lower().replace("not found", "\uffff"))
+    elif sort_by == "Most skills":
+        view = view.assign(n=view["skill_list"].str.len()).sort_values(["n", "name"], ascending=[False, True])
+
+    with export_col:
+        export = view.assign(skills=view["skill_list"].str.join(", "))[["name", "email", "skills", "created_at"]]
+        export.columns = ["Name", "Email", "Skills", "Added"]
+        st.download_button("Export", export.to_csv(index=False), "candidates.csv", "text/csv",
+                           icon=":material/download:", width="stretch", disabled=view.empty)
+
+    if people.empty:
+        empty_state("inbox", "No candidates yet", "Upload a resume in the left panel — it will be listed here.")
+    elif view.empty:
+        empty_state("search", "No matches", f"No candidate matches “{html.escape(search)}”.")
     else:
-        if search:
-            mask = df[["Name", "Email", "Skills"]].apply(
-                lambda col: col.str.contains(search, case=False, na=False, regex=False)).any(axis=1)
-            df = df[mask]
-        df["Skills"] = df["Skills"].apply(split_skills)
-        st.dataframe(df, hide_index=True, width="stretch", height=420, column_config={
-            "ID": st.column_config.NumberColumn(width="small"),
-            "Name": st.column_config.TextColumn(width="medium"),
-            "Email": st.column_config.TextColumn(width="medium"),
-            "Skills": st.column_config.ListColumn(width="large"),
-        })
+        head_main, _ = st.columns([14, 1.4], gap="small")
+        with head_main:
+            render('<div class="chead"><span>#</span><span></span><span>Candidate</span>'
+                   '<span>Skills</span><span class="r">Added</span></div>')
+        for n, row in enumerate(view.itertuples(), start=1):
+            has_name = row.name and row.name != "Not Found"
+            initials = "".join(w[0] for w in row.name.split()[:2]).upper() if has_name else "?"
+            added = "—"
+            if isinstance(row.created_at, str) and row.created_at:  # older records have no date (NaN)
+                added_at = datetime.fromisoformat(row.created_at)
+                added = f"{added_at:%b} {added_at.day}"
+            skills_html = chips(row.skill_list, "neutral") or '<span class="muted">No tracked skills</span>'
+            email_html = html.escape(row.email) if row.email not in (None, "Not Found") else "No email found"
+            main_col, del_col = st.columns([14, 1.4], gap="small", vertical_alignment="center")
+            with main_col:
+                render(f"""<div class="crow"><span class="cnum">{n}</span>
+                           <div class="avatar">{html.escape(initials)}</div>
+                           <div class="cmain"><div class="cname">{html.escape(row.name if has_name else "Unknown name")}</div>
+                           <div class="cmail">{email_html}</div></div>
+                           <div class="cskills">{skills_html}</div>
+                           <span class="cadded">{added}</span></div>""")
+            with del_col:
+                label = row.name if has_name else row.email
+                with st.popover(":material/delete:", help="Remove this candidate", key=f"cpop_{row.id}"):
+                    st.markdown(f"**Remove this candidate?**  \n{label}")
+                    st.caption("Deletes their profile from the database. Booked interviews are kept.")
+                    if st.button("Yes, remove", key=f"cdel_{row.id}", type="primary",
+                                 icon=":material/delete:", width="stretch"):
+                        delete_candidate(row.person)
+                        st.toast(f"Removed {label}", icon=":material/delete:")
+                        st.rerun()
