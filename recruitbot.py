@@ -12,6 +12,7 @@ from PyPDF2 import PdfReader
 st.set_page_config(page_title="Ethic Core · Talent Intelligence Platform", page_icon=":material/hexagon:", layout="wide")
 
 CAREERS_URL = "https://www.iconma.com/career"
+LINKEDIN_URL = "https://www.linkedin.com/in/ethicruit/"
 
 
 # ===============================
@@ -189,7 +190,12 @@ footer, [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { displa
 /* ---------- Buttons, inputs, forms ---------- */
 .stButton button, .stFormSubmitButton button, .stDownloadButton button, .stLinkButton a { border-radius: 10px; font-weight: 600; }
 [data-testid="stForm"] { background: #fff; border-radius: 18px; padding: 22px; }
-.st-key-jdcard { background: #fff; }
+.mm { display: flex; align-items: center; gap: 14px; }
+.mm-bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,.08); margin-top: 14px; overflow: hidden; }
+.mm-bar div { height: 100%; border-radius: 99px; }
+.side-card .chip-ok { background: rgba(16,185,129,.14); color: #6ee7b7; border-color: rgba(16,185,129,.3); }
+.side-card .chip-miss { background: rgba(239,68,68,.13); color: #fca5a5; border-color: rgba(239,68,68,.3); }
+.mm-score { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 
 /* ---------- Interviews ---------- */
 .iv { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
@@ -342,7 +348,7 @@ def bot_reply(user_input):
         candidate = st.session_state.get("candidate")
         jd_text = st.session_state.get("jd_text", "")
         if not jd_text.strip():
-            return "Paste a job description in the **Job Match** tab and I’ll compare it with your resume."
+            return "Paste a job description in the left panel and I’ll compare it with your resume."
         if not candidate:
             return "Please upload your resume in the sidebar first so I can check the match."
         _, matched, missing, score = find_job_matches(candidate["skills"], jd_text)
@@ -387,6 +393,15 @@ def empty_state(icon_name, title, text):
                <div class="sh-t">{title}</div><div class="sh-s">{text}</div></div>""")
 
 
+def verdict_for(score):
+    """(colour, badge tone, label) for a match score."""
+    if score >= 70:
+        return "#10b981", "good", "Strong match"
+    if score >= 40:
+        return "#f59e0b", "mid", "Partial match"
+    return "#ef4444", "low", "Low match"
+
+
 def kpi(label, value, caption, icon_name, tone):
     return f"""<div class="kpi"><div class="kpi-top"><span class="kpi-label">{label}</span>
                <span class="kpi-ic t-{tone}">{icon(icon_name)}</span></div>
@@ -429,6 +444,10 @@ with st.sidebar:
             st.session_state.resume_file_id = resume_file.file_id
             st.toast("Resume parsed and saved", icon=":material/check_circle:")
 
+    render('<div class="side-label">Job description</div>')
+    jd_text = st.text_area("Job description", key="jd_text", height=150, label_visibility="collapsed",
+                           placeholder="Paste the job description here…")
+
     cand = st.session_state.get("candidate")
     if cand:
         render('<div class="side-label">Extracted profile</div>')
@@ -439,8 +458,26 @@ with st.sidebar:
                    <div class="muted">{html.escape(cand["email"])}</div></div></div>
                    <div class="section-label">Skills · {len(cand["skills"])}</div><div>{skills_html}</div></div>""")
 
+    if cand and jd_text.strip():
+        jd_skills, matched, _, score = find_job_matches(cand["skills"], jd_text)
+        if jd_skills:
+            color, _, verdict = verdict_for(score)
+            missing = [x for x in jd_skills if x not in matched]
+            render('<div class="side-label">Job match</div>')
+            render(f"""<div class="side-card">
+                       <div class="mm"><div class="mm-score" style="color:{color}">{score}%</div>
+                       <div><div class="cand-name">{verdict}</div>
+                       <div class="muted">{len(matched)} of {len(jd_skills)} required skills</div></div></div>
+                       <div class="mm-bar"><div style="width:{score}%;background:{color}"></div></div>
+                       <div class="section-label">Matching · {len(matched)}</div>
+                       <div>{chips(matched, "ok") or '<span class="muted">None</span>'}</div>
+                       <div class="section-label">Gaps · {len(missing)}</div>
+                       <div>{chips(missing, "miss") or '<span class="muted">No gaps — full coverage</span>'}</div>
+                       </div>""")
+
     render('<div class="side-label">Resources</div>')
     st.link_button("ICONMA Careers", CAREERS_URL, icon=":material/open_in_new:", width="stretch")
+    st.link_button("LinkedIn Careers", LINKEDIN_URL, icon=":material/business_center:", width="stretch")
     render('<div class="side-foot">Ethic Core v2.0 · Data stored locally</div>')
 
 
@@ -482,9 +519,8 @@ render(f"""
 </div>
 """)
 
-tab_chat, tab_match, tab_schedule, tab_db = st.tabs([
-    ":material/forum: Assistant", ":material/target: Job Match",
-    ":material/event: Schedule", ":material/group: Candidates"])
+tab_chat, tab_schedule, tab_db = st.tabs([
+    ":material/forum: Assistant", ":material/event: Schedule", ":material/group: Candidates"])
 
 
 # ===============================
@@ -518,62 +554,6 @@ with tab_chat:
         if user_input := st.chat_input("Ask about roles, timelines, visas or your job match…"):
             handle_message(user_input)
             st.rerun()
-
-
-# ===============================
-# JOB MATCH TAB
-# ===============================
-with tab_match:
-    left, right = st.columns([1.1, 1], gap="large")
-    with left:
-        with st.container(border=True, key="jdcard"):
-            section_header("Job description", "Paste the role's description — analysis updates live")
-            jd_text = st.text_area("Job description", key="jd_text", height=330, label_visibility="collapsed",
-                                   placeholder="e.g. We're hiring a Senior Engineer with Python, AWS and Docker…")
-            detected = extract_skills(jd_text)
-            if detected:
-                render(f'<div class="section-label">Detected in JD · {len(detected)}</div>'
-                       f'<div>{chips(detected, "neutral")}</div>')
-
-    with right:
-        candidate = st.session_state.get("candidate")
-        if not candidate:
-            empty_state("file", "No resume yet", "Upload a resume from the left panel to start matching.")
-        elif not jd_text.strip():
-            empty_state("target", "Waiting for a job description", "Paste one on the left to see the match score.")
-        else:
-            jd_skills, matched, missing, score = find_job_matches(candidate["skills"], jd_text)
-            if not jd_skills:
-                empty_state("search", "No tracked skills found",
-                            "This description doesn't mention any of the skills Ethic Core tracks.")
-            else:
-                color, tone, verdict = (("#10b981", "good", "Strong match") if score >= 70 else
-                                        ("#f59e0b", "mid", "Partial match") if score >= 40 else
-                                        ("#ef4444", "low", "Low match"))
-                render(f"""
-                <div class="panel">
-                  <div class="panel-head">
-                    <div><div class="sh-t">Match analysis</div>
-                    <div class="sh-s">{html.escape(candidate["name"])} vs. this job description</div></div>
-                    <span class="badge badge-{tone}">{verdict}</span>
-                  </div>
-                  <div class="score-row">
-                    <div class="ring-wrap">
-                      <div class="ring" style="background: conic-gradient({color} {score * 3.6}deg, #eef2f7 0deg);"></div>
-                      <div class="ring-label"><b>{score}%</b><span>skill coverage</span></div>
-                    </div>
-                    <div class="minis">
-                      <div class="mini"><b>{len(jd_skills)}</b><span>Required</span></div>
-                      <div class="mini"><b style="color:#059669">{len(matched)}</b><span>Matched</span></div>
-                      <div class="mini"><b style="color:#dc2626">{len(missing)}</b><span>Gaps</span></div>
-                    </div>
-                  </div>
-                  <div class="section-label">Matching skills</div>
-                  <div>{chips(matched, "ok") or '<span class="muted">None yet</span>'}</div>
-                  <div class="section-label">Gaps to address</div>
-                  <div>{chips(missing, "miss") or '<span class="muted">No gaps — full coverage</span>'}</div>
-                </div>
-                """)
 
 
 # ===============================
