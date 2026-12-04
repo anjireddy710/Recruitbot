@@ -1,17 +1,36 @@
-# 🛡️ Ethic Core — Fair, Skills-First Hiring Assistant
+# ⬡ Ethic Core — Talent Intelligence
 
-Ethic Core is a rule-based recruiting assistant built with [Streamlit](https://streamlit.io). Candidates can chat with it to get answers to common hiring questions, upload a resume to have their details extracted, and paste a job description to see which of their skills match the role.
+**Hire on merit. Match on skills.**
+
+Ethic Core is a recruiting assistant built with [Streamlit](https://streamlit.io). It reads resumes, scores candidates purely on their skills against any job description, answers common candidate questions, and books recruiter interviews, sending each candidate an email confirmation with a calendar invite.
+
+🌐 **Live app:** https://ethicruit.onrender.com · 💼 [LinkedIn](https://www.linkedin.com/in/ethicruit/)
 
 ---
 
 ## ✨ Features
 
-### 💬 Chat assistant
-A chat interface that answers questions using keyword matching (no external AI/LLM service is used):
+### 📄 Resume parsing
+Upload a **PDF** or **DOCX** resume in the left panel. Ethic Core extracts:
+- **Name**: the first pair of capitalised words
+- **Email**: the first email address found
+- **Skills**: whole-word matches against 23 tracked skills (Python, Java, SQL, C++, Machine Learning, AI, JavaScript, React, Angular, Node.js, HTML, CSS, Docker, Kubernetes, AWS, Lambda, S3, Azure, GCP, Cloud, Agile, Scrum, Project Management)
+
+The profile appears as a card in the sidebar and is saved to the database. Uploading a resume with the same email again **updates** that person instead of creating a duplicate.
+
+### 🎯 Job matching
+Paste a job description under the resume. A **Job match** card shows instantly:
+- A **match score** (% of the job's required skills the candidate has), with a progress bar and a Strong / Partial / Low label
+- **Matching skills** (✓ green) and **gaps** (✕ red)
+
+A progress stepper in the header tracks the steps: upload resume → add job description → get match score.
+
+### 💬 Assistant (chat)
+A rule-based chat assistant (no external AI service) with one-click suggested questions:
 
 | If the message contains… | Ethic Core replies with… |
 |---|---|
-| `what are the roles open` | Link to the ICONMA careers page |
+| `what are the roles open` | Link to the careers page |
 | `application status` | How to track an application |
 | `resume shortlisted` | Shortlisting notification info |
 | `skills required` | Commonly required skills |
@@ -19,32 +38,30 @@ A chat interface that answers questions using keyword matching (no external AI/L
 | `pay range` | Compensation guidance |
 | `visa` | H1B / OPT eligibility |
 | `client` | When client details are shared |
-| `hello` | Introduction and what the bot can do |
-| `resume` | Prompt to upload a resume |
-| `job` / `jd` | Skill match between the uploaded resume and the pasted job description |
-| `schedule` | Prompt to provide interview details |
+| `hello` / `hi` | Introduction and what the assistant can do |
+| `job` / `jd` / `match` | The candidate's match score, matching skills and gaps |
+| `schedule` / `interview` | Points to the Schedule tab |
+| `resume` / `upload` | Points to the resume upload |
 
-`app.py` adds small-talk replies on top of these (`how are you?`, `who are you?`, `thank`, `bye`, `good morning`, `good evening`).
+### 📅 Interview scheduling with email confirmations
+The **Schedule** tab books interviews with candidate name, email, date, time, duration (30–90 min), format (video / phone / on-site), meeting link or address, and notes.
 
-### 📄 Resume parsing
-Upload a **PDF** or **DOCX** resume from the sidebar. Ethic Core extracts:
-- **Name**: the first pair of capitalised words in the document
-- **Email**: the first email address found
-- **Skills**: matched against a built-in keyword list (Python, Java, SQL, C++, Machine Learning, AI, JavaScript, React, Angular, Node.js, HTML, CSS, Docker, Kubernetes, AWS, Azure, GCP, Cloud, Agile, Scrum, Project Management), normalised with NLTK's Porter stemmer
-- **Resume snippet**: the first 500 characters of text
+When email is set up (see [Email setup](#-email-setup-gmail)), each booking sends the candidate:
+- A branded HTML confirmation email with all the details and a **Join meeting** button
+- A **calendar invite** (`.ics`) with a 30-minute reminder: "Add to calendar" in Gmail, Outlook and Apple Calendar
+- A blind copy to the recruiter; candidate replies go to the recruiter
 
-The parsed profile is shown in the sidebar and saved to a local SQLite database.
+Upcoming interviews show their email status (**Email sent / Not emailed / Email failed**) and can be removed with a 🗑 button (with confirmation).
 
-### 🎯 Job description matching
-Paste a job description into the sidebar and click **Check Job Match** (or type "job" in the chat). Ethic Core extracts skills from the job description and lists the ones that overlap with the candidate's resume.
+### 🗂️ Candidate database
+The **Candidates** tab lists one row per person with initials, name, email, skill tags and the date added.
+- **Search** by name, email or skill
+- **Sort** by newest, oldest, name A–Z or most skills
+- **Export** the list as CSV
+- **Delete** a candidate (with confirmation)
 
-### 🗄️ Local database
-On startup the app creates `recruitbot.db` (SQLite) in the working directory with two tables:
-
-| Table | Columns |
-|---|---|
-| `candidates` | `id`, `name`, `email`, `skills`, `parsed_resume` |
-| `interviews` | `id`, `candidate_email`, `interview_date`, `interview_time` |
+### 📊 Dashboard
+KPI cards show total candidates, interviews booked, upcoming interviews, and average skills per profile.
 
 ---
 
@@ -52,23 +69,25 @@ On startup the app creates `recruitbot.db` (SQLite) in the working directory wit
 
 ```
 Recruitbot/
-├── recruitbot.py           # Main Streamlit app (base version)
-├── app.py                  # Extended version: friendlier FAQ tone, small talk,
-│                           #   ICONMA logo in sidebar, "Visit ICONMA Careers" link
-├── requirements.txt        # Python dependencies
+├── recruitbot.py                 # The Ethic Core Streamlit app (UI, parsing, matching, database)
+├── mailer.py                     # Interview confirmation emails + calendar invites via Gmail SMTP
+├── requirements.txt              # Python dependencies
+├── .streamlit/
+│   ├── config.toml               # Theme (colours, font, dark sidebar)
+│   └── secrets.toml.example      # Template for private settings (copy to secrets.toml)
+├── app.py                        # Older ICONMA version of the app (not used by Ethic Core)
 ├── .github/workflows/
-│   └── python-app.yml      # GitHub Actions: flake8 lint + pytest on push/PR to main
+│   └── python-app.yml            # GitHub Actions: flake8 lint + pytest
 └── README.md
 ```
 
+Local-only files (git-ignored): `recruitbot.db` (SQLite database), `.streamlit/secrets.toml` (your private settings), `.venv/`.
+
 ---
 
-## 🚀 Getting started
+## 🚀 Run locally
 
-### Prerequisites
-- Python 3.10 or newer
-
-### Installation
+**Prerequisites:** Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/anjireddy710/Recruitbot.git
@@ -76,33 +95,52 @@ cd Recruitbot
 
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-
 pip install -r requirements.txt
-```
 
-### Run
-
-```bash
 streamlit run recruitbot.py
 ```
 
-Then open **http://localhost:8501** in your browser.
-
-To run the extended version instead:
-
-```bash
-streamlit run app.py
-```
-
-> ⚠️ `app.py` loads a logo from `assets/ICONMA Logo.png`, which is not included in the repository. Add the image at that path before running it, or the app will error when it renders the sidebar.
+Open **http://localhost:8501**. The app works without any settings; only interview emails need the setup below.
 
 ---
 
-## 🧭 How to use
+## ✉️ Email setup (Gmail)
 
-1. **Chat:** type a question into the chat box at the bottom (e.g. "what is the process timeline?").
-2. **Upload resume:** use the sidebar to upload a PDF/DOCX file. The extracted profile appears below the uploader.
-3. **Match a job:** paste a job description into the sidebar text area and click **Check Job Match**.
+Emails are sent from a Gmail account using a **Google App Password**, a 16-letter password just for this app. Your normal Gmail password is **not** used and must never go in the code.
+
+1. Turn on **2-Step Verification** for the Gmail account: https://myaccount.google.com/signinoptions/two-step-verification
+2. Create an App Password at https://myaccount.google.com/apppasswords and copy the 16-letter code.
+3. Copy the template and fill it in:
+   ```bash
+   cp .streamlit/secrets.toml.example .streamlit/secrets.toml
+   ```
+   ```toml
+   GMAIL_ADDRESS = "you@gmail.com"
+   GMAIL_APP_PASSWORD = "abcd efgh ijkl mnop"
+   RECRUITER_EMAIL = "you@gmail.com"          # optional: receives a copy of every confirmation
+   MAIL_FROM_NAME = "Ethicruit Recruiting"    # optional: sender name candidates see
+   TIMEZONE = "America/Los_Angeles"           # optional: timezone for interview times
+   ```
+4. Restart the app. The booking form's "Email confirmation" checkbox becomes active.
+
+`secrets.toml` is git-ignored, so it is never pushed to GitHub.
+
+---
+
+## ☁️ Deploy on Render
+
+1. Sign in to [Render](https://render.com) with GitHub → **New → Web Service** → pick this repo.
+2. Settings:
+
+   | Field | Value |
+   |---|---|
+   | Build command | `pip install -r requirements.txt` |
+   | Start command | `streamlit run recruitbot.py --server.port $PORT --server.address 0.0.0.0 --server.headless true` |
+   | Environment variables | `PYTHON_VERSION=3.12.7`, plus the email settings above (`GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, …) |
+
+3. Every push to `main` redeploys automatically.
+
+**Custom domain:** in Render → *Settings → Custom Domains*, add e.g. `app.ethicruit.com`, then add a **CNAME** record in your DNS (GoDaddy) with name `app` pointing to `<your-service>.onrender.com`. Render issues the HTTPS certificate automatically.
 
 ---
 
@@ -110,30 +148,32 @@ streamlit run app.py
 
 | Library | Purpose |
 |---|---|
-| `streamlit` | Web UI and chat interface |
-| `PyPDF2` | Extract text from PDF resumes |
-| `python-docx` | Extract text from DOCX resumes |
-| `nltk` | Porter stemming to normalise skill keywords |
+| `streamlit` | Web UI, chat, forms and theming |
+| `pandas` | Candidate list search, sort and CSV export |
+| `PyPDF2` / `python-docx` | Extract text from PDF / DOCX resumes |
 | `sqlite3` (stdlib) | Store candidates and interviews |
-| `pillow` | Image support (sidebar logo in `app.py`) |
+| `smtplib` + `email` (stdlib) | Send confirmation emails through Gmail |
+| `certifi` | Trusted certificates for the secure Gmail connection |
+| `nltk`, `pillow` | Used by the older `app.py` only |
 
 ---
 
 ## ⚠️ Known limitations
 
-- **Job-description matching misses many skills.** The skill regex in `find_job_matches` contains an empty alternative (`AI||JavaScript`). Because of it, only Python, Java, SQL, C++, Machine Learning and AI are detected in job descriptions. Skills such as React, Docker or AWS are never matched.
-- **Matching is case-insensitive substring matching.** For example, "AI" also matches inside words like "maint**ai**n" or "det**ai**l", so it can produce false positives.
-- **Interview scheduling is not wired up.** The `interviews` table and the `schedule_interview()` helper exist, but there is no UI that calls them yet.
-- **Name and email extraction are heuristic.** The first capitalised word pair, which may be a heading, is taken as the name, and the first email-like string is taken as the email.
-- **Duplicate records.** Every upload (and Streamlit rerun while a file is selected) inserts a new row into `candidates`.
-- **CI has no tests.** The GitHub Actions workflow runs `pytest`, but the repository has no test files.
+- **Data on free hosting is temporary.** SQLite lives on the server's disk; on Render's free plan it resets whenever the app restarts or redeploys. Use a paid disk or a hosted database (e.g. Supabase / PostgreSQL) for real use.
+- **Free Render instances sleep** after about 15 minutes idle; the next visit takes 30–60 seconds to wake up.
+- **Outgoing email may be blocked on free hosting.** If bookings show "Email failed — couldn't reach Gmail" on the live site but work locally, the host is blocking SMTP. Upgrade the plan or switch to an email API (Resend, SendGrid).
+- **Name and email extraction are heuristic.** The first capitalised word pair (which could be a heading) is taken as the name.
+- **Skill detection is keyword-based** and limited to the 23 tracked skills.
+- **Deleting an interview doesn't notify the candidate**, and doesn't remove the event from their calendar.
+- **CI has no tests yet.** The GitHub Actions workflow runs `pytest`, but there are no test files in the repo.
 
 ---
 
-## 🔮 Possible improvements
+## 🔮 Roadmap ideas
 
-- Fix the job-description regex and use word boundaries (`\b`) for keyword matching
-- Add a sidebar form for interview scheduling
-- Deduplicate candidates by email
-- Replace keyword FAQs with an LLM or intent classifier for more natural conversation
-- Add unit tests for the parsing and matching functions
+- Cancellation / reschedule emails that update the candidate's calendar
+- Hosted database for persistent data in production
+- Expandable skill list and smarter (AI-assisted) resume parsing
+- Recruiter login
+- Unit tests for parsing, matching and email building
