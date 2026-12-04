@@ -327,7 +327,9 @@ def add_candidate_to_db(candidate):
 def load_candidates() -> pd.DataFrame:
     """One row per person: the latest record for each email (records without an email are kept as-is)."""
     df = pd.read_sql_query("SELECT id, name, email, skills, created_at FROM candidates ORDER BY id DESC", conn)
-    df["person"] = df.apply(lambda r: f"id:{r.id}" if r.email in (None, "", "Not Found") else r.email.lower(), axis=1)
+    # Vectorised (not df.apply) so an empty table still works — apply on 0 rows returns a DataFrame.
+    no_email = df["email"].isna() | df["email"].isin(["", "Not Found"])
+    df["person"] = df["email"].fillna("").str.lower().where(~no_email, "id:" + df["id"].astype(str))
     df = df.drop_duplicates("person", keep="first").reset_index(drop=True)
     df["skill_list"] = df["skills"].apply(split_skills)
     return df
