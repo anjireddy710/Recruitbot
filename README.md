@@ -1,6 +1,6 @@
-# 🤖 RecruitBot — ICONMA Recruiter Assistant
+# 🛡️ Ethic Core — Fair, Skills-First Hiring Assistant
 
-RecruitBot is a rule-based recruiting assistant built with [Streamlit](https://streamlit.io). Candidates can chat with it to get answers to common hiring questions, upload a resume to have their details extracted, and paste a job description to see which of their skills match the role.
+Ethic Core is a rule-based recruiting assistant built with [Streamlit](https://streamlit.io). Candidates can chat with it to get answers to common hiring questions, upload a resume to have their details extracted, and paste a job description to see which of their skills match the role.
 
 ---
 
@@ -9,7 +9,7 @@ RecruitBot is a rule-based recruiting assistant built with [Streamlit](https://s
 ### 💬 Chat assistant
 A chat interface that answers questions using keyword matching (no external AI/LLM service is used):
 
-| If the message contains… | RecruitBot replies with… |
+| If the message contains… | Ethic Core replies with… |
 |---|---|
 | `what are the roles open` | Link to the ICONMA careers page |
 | `application status` | How to track an application |
@@ -27,7 +27,7 @@ A chat interface that answers questions using keyword matching (no external AI/L
 `app.py` adds small-talk replies on top of these (`how are you?`, `who are you?`, `thank`, `bye`, `good morning`, `good evening`).
 
 ### 📄 Resume parsing
-Upload a **PDF** or **DOCX** resume from the sidebar. RecruitBot extracts:
+Upload a **PDF** or **DOCX** resume from the sidebar. Ethic Core extracts:
 - **Name**: the first pair of capitalised words in the document
 - **Email**: the first email address found
 - **Skills**: matched against a built-in keyword list (Python, Java, SQL, C++, Machine Learning, AI, JavaScript, React, Angular, Node.js, HTML, CSS, Docker, Kubernetes, AWS, Azure, GCP, Cloud, Agile, Scrum, Project Management), normalised with NLTK's Porter stemmer
@@ -36,7 +36,7 @@ Upload a **PDF** or **DOCX** resume from the sidebar. RecruitBot extracts:
 The parsed profile is shown in the sidebar and saved to a local SQLite database.
 
 ### 🎯 Job description matching
-Paste a job description into the sidebar and click **Check Job Match** (or type "job" in the chat). RecruitBot extracts skills from the job description and lists the ones that overlap with the candidate's resume.
+Paste a job description into the sidebar and click **Check Job Match** (or type "job" in the chat). Ethic Core extracts skills from the job description and lists the ones that overlap with the candidate's resume.
 
 ### 🗄️ Local database
 On startup the app creates `recruitbot.db` (SQLite) in the working directory with two tables:

@@ -1,212 +1,650 @@
-import streamlit as st
-import sqlite3
-import docx
+"""Ethic Core — fair, skills-first hiring assistant (Streamlit)."""
+import html
 import re
+import sqlite3
+from datetime import date, time
+
+import docx
+import pandas as pd
+import streamlit as st
 from PyPDF2 import PdfReader
-from datetime import datetime
-import nltk
-from nltk.stem import PorterStemmer
-from nltk.tokenize import word_tokenize
 
-# Download necessary NLTK data (run this once if you haven't already)
-# nltk.download('punkt')
-# nltk.download('wordnet')
+st.set_page_config(page_title="Ethic Core · Talent Intelligence Platform", page_icon=":material/hexagon:", layout="wide")
+
+CAREERS_URL = "https://www.iconma.com/career"
+
 
 # ===============================
-# DATABASE SETUP
+# RENDER HELPERS & ICONS
 # ===============================
-conn = sqlite3.connect("recruitbot.db")
-c = conn.cursor()
+def render(markup: str) -> None:
+    """Render HTML via st.markdown without markdown treating indented lines as code blocks."""
+    st.markdown("\n".join(line.strip() for line in markup.splitlines() if line.strip()),
+                unsafe_allow_html=True)
 
-# Create tables if not exist
-c.execute('''CREATE TABLE IF NOT EXISTS candidates
-             (id INTEGER PRIMARY KEY AUTOINCREMENT,
-             name TEXT, email TEXT, skills TEXT, parsed_resume TEXT)''')
 
-c.execute('''CREATE TABLE IF NOT EXISTS interviews
-             (id INTEGER PRIMARY KEY AUTOINCREMENT,
-             candidate_email TEXT, interview_date TEXT, interview_time TEXT)''')
-conn.commit()
+_ICONS = {  # Lucide icon paths (24x24, stroke-based)
+    "core": '<path d="M12 2.5 20.23 7.25v9.5L12 21.5l-8.23-4.75v-9.5Z"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/>',
+    "shield": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+    "sparkles": '<path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+    "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    "calendar": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    "layers": '<path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+    "arrow": '<path d="M7 17 17 7M7 7h10v10"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
+    "x": '<path d="M18 6 6 18M6 6l12 12"/>',
+    "file": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
+    "target": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    "inbox": '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+}
+
+
+def icon(name, size=18):
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{_ICONS[name]}</svg>')
+
 
 # ===============================
-# HELPER FUNCTIONS
+# STYLES
 # ===============================
+render("""
+<style>
+/* ---------- Base ---------- */
+.block-container { padding-top: 3.2rem; padding-bottom: 3rem; max-width: 1240px; }
+footer, [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { display: none !important; }
+.muted { color: #64748b; font-size: .88rem; }
+
+/* ---------- Top bar ---------- */
+.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+.crumbs { font-size: .85rem; color: #64748b; }
+.crumbs span { margin: 0 6px; color: #cbd5e1; }
+.crumbs b { color: #0f172a; font-weight: 600; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; font-weight: 500; color: #047857;
+          background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 12px; border-radius: 999px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.2); }
+
+/* ---------- Hero (compact) ---------- */
+.hero { position: relative; overflow: hidden; border-radius: 20px; padding: 26px 32px 22px; background: #0b1020;
+        margin-bottom: 18px; box-shadow: 0 24px 48px -28px rgba(15,23,42,.55); }
+.hero::before { content: ""; position: absolute; inset: 0;
+        background: radial-gradient(520px 220px at 0% -20%, rgba(99,102,241,.55), transparent 60%),
+                    radial-gradient(460px 220px at 100% 120%, rgba(217,70,239,.40), transparent 60%); }
+.hero-grid { position: absolute; inset: 0;
+        background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+                          linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+        background-size: 36px 36px;
+        -webkit-mask-image: linear-gradient(90deg, #000 0%, transparent 65%);
+        mask-image: linear-gradient(90deg, #000 0%, transparent 65%); }
+.hero-inner { position: relative; }
+.hero-row { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+.hero-title { font-size: 2.05rem; line-height: 1.15; font-weight: 800; letter-spacing: -.035em; color: #fff; margin: 0; }
+.grad { background: linear-gradient(90deg, #a5b4fc, #f0abfc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-sub { color: #cbd5e1; font-size: .95rem; line-height: 1.5; margin-top: 6px; }
+.btn-light, .btn-light:visited { display: inline-flex; align-items: center; gap: 8px; background: #fff; color: #0b1020 !important;
+           font-weight: 600; font-size: .9rem; padding: 10px 18px; border-radius: 11px; text-decoration: none !important;
+           white-space: nowrap; transition: transform .15s ease, box-shadow .15s ease; }
+.btn-light:hover { transform: translateY(-1px); box-shadow: 0 12px 28px -10px rgba(255,255,255,.45); }
+
+/* Horizontal progress stepper */
+.stepper { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding-top: 16px;
+           border-top: 1px solid rgba(255,255,255,.08); flex-wrap: wrap; }
+.st-step { display: flex; align-items: center; gap: 10px; color: #94a3b8; font-size: .86rem; font-weight: 500; white-space: nowrap; }
+.st-num { width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+          font-size: .78rem; font-weight: 700; background: rgba(255,255,255,.08); color: #cbd5e1; flex-shrink: 0; }
+.st-step.done { color: #e2e8f0; }
+.st-step.done .st-num { background: #10b981; color: #fff; }
+.st-step.next { color: #fff; font-weight: 600; }
+.st-step.next .st-num { background: #6366f1; color: #fff; box-shadow: 0 0 0 4px rgba(99,102,241,.28); }
+.st-line { flex: 1; min-width: 28px; height: 2px; border-radius: 2px; background: rgba(255,255,255,.10); }
+.st-line.done { background: linear-gradient(90deg, #10b981, rgba(16,185,129,.35)); }
+
+/* ---------- KPI cards ---------- */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+@media (max-width: 980px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+.kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px 18px;
+       box-shadow: 0 1px 2px rgba(15,23,42,.04); transition: box-shadow .2s ease, transform .2s ease; }
+.kpi:hover { box-shadow: 0 12px 24px -12px rgba(15,23,42,.15); transform: translateY(-2px); }
+.kpi-top { display: flex; justify-content: space-between; align-items: center; }
+.kpi-label { font-size: .82rem; font-weight: 500; color: #64748b; }
+.kpi-ic { width: 30px; height: 30px; border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+.kpi-value { font-size: 1.7rem; font-weight: 700; letter-spacing: -.03em; color: #0f172a; margin-top: 6px; line-height: 1.1; }
+.kpi-cap { font-size: .76rem; color: #94a3b8; margin-top: 2px; }
+.t-indigo { background: #eef2ff; color: #4f46e5; } .t-emerald { background: #ecfdf5; color: #059669; }
+.t-amber { background: #fffbeb; color: #d97706; } .t-fuchsia { background: #fdf4ff; color: #c026d3; }
+
+/* ---------- Tabs as segmented control ---------- */
+.stTabs [role="tablist"] { gap: 4px; background: #eef2f7; padding: 4px; border-radius: 12px; width: fit-content;
+          box-shadow: none !important; border: none !important; }
+.stTabs [role="tablist"]::before, .stTabs [role="tablist"]::after { display: none !important; }
+.stTabs [data-testid="stTab"] { display: flex; align-items: center; height: 38px; padding: 0 18px; border-radius: 9px;
+          color: #475569; border: none !important; cursor: pointer; transition: background .15s ease; }
+.stTabs [data-testid="stTab"] p { font-weight: 600; font-size: .9rem; }
+.stTabs [data-testid="stTab"]:hover { background: rgba(255,255,255,.6); }
+.stTabs [data-testid="stTab"][aria-selected="true"] { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(15,23,42,.12); }
+.stTabs [data-testid="stTab"] > div:not([data-testid]) { display: none !important; }  /* underline indicator */
+.stTabs [data-testid="stTabPanel"] { padding-top: 22px; }
+
+/* ---------- Panels, headers, chips ---------- */
+.panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 22px 24px;
+         box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.sh-t { font-weight: 700; font-size: 1.05rem; color: #0f172a; letter-spacing: -.01em; }
+.sh-s { font-size: .84rem; color: #64748b; margin-top: 2px; }
+.sh { margin-bottom: 12px; }
+.section-label { font-size: .7rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: #94a3b8; margin: 18px 0 8px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 8px; font-size: .8rem;
+        font-weight: 600; margin: 0 6px 6px 0; border: 1px solid transparent; }
+.chip-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.chip-miss { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.chip-neutral { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
+.badge { font-size: .75rem; font-weight: 600; padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
+.badge-good { background: #ecfdf5; color: #047857; } .badge-mid { background: #fffbeb; color: #b45309; }
+.badge-low { background: #fef2f2; color: #b91c1c; }
+.empty { text-align: center; padding: 48px 24px; }
+.empty-ic { width: 52px; height: 52px; border-radius: 14px; margin: 0 auto 14px; display: flex; align-items: center;
+            justify-content: center; background: #f1f5f9; color: #64748b; }
+
+/* ---------- Score ring ---------- */
+.score-row { display: flex; gap: 26px; align-items: center; margin: 20px 0 4px; }
+.ring-wrap { position: relative; width: 136px; height: 136px; flex-shrink: 0; }
+.ring { position: absolute; inset: 0; border-radius: 50%;
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 13px), #000 calc(100% - 12px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 13px), #000 calc(100% - 12px)); }
+.ring-label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.ring-label b { font-size: 2rem; font-weight: 800; letter-spacing: -.03em; color: #0f172a; line-height: 1; }
+.ring-label span { font-size: .72rem; color: #64748b; margin-top: 4px; }
+.minis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: 1; }
+.mini { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 12px; padding: 14px 10px; text-align: center; }
+.mini b { display: block; font-size: 1.4rem; font-weight: 700; color: #0f172a; }
+.mini span { font-size: .74rem; color: #64748b; }
+
+/* ---------- Chat ---------- */
+.chat-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.bot-av { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+          color: #fff; background: linear-gradient(135deg, #6366f1, #d946ef); box-shadow: 0 8px 18px -6px rgba(99,102,241,.55); }
+.chat-name { font-weight: 800; font-size: 1.1rem; color: #0f172a; letter-spacing: -.025em; }
+.chat-name .wm-light { color: #475569; }
+.chat-status { display: flex; align-items: center; gap: 7px; font-size: .78rem; color: #64748b; }
+.st-key-chatbox { background: #fff; }
+[data-testid="stChatMessage"] { background: transparent !important; padding: 6px 4px; gap: 10px; }
+[data-testid="stChatMessageContent"] { flex: 0 1 auto !important; max-width: 78%; margin: 0 !important; height: auto !important; background: #f1f5f9; padding: 10px 15px;
+          border-radius: 4px 16px 16px 16px; }
+[data-testid="stChatMessageContent"] p { margin-bottom: 0; }
+/* Streamlit gives markdown a -1rem bottom margin, which clips text in a padded bubble */
+[data-testid="stChatMessageContent"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) { flex-direction: row-reverse; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
+          background: linear-gradient(135deg, #6366f1, #7c3aed); color: #fff; border-radius: 16px 4px 16px 16px; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] * { color: #fff !important; }
+[data-testid="stChatMessageAvatarAssistant"] { background: linear-gradient(135deg, #6366f1, #d946ef) !important; color: #fff !important; }
+[data-testid="stChatMessageAvatarUser"] { background: #0f172a !important; color: #fff !important; }
+.st-key-suggest { background: #fff; }
+.st-key-suggest .stButton button { justify-content: flex-start; text-align: left; background: #f8fafc; border: 1px solid #e2e8f0;
+          color: #334155; font-weight: 500; padding: 10px 14px; transition: all .15s ease; }
+.st-key-suggest .stButton button > div { justify-content: flex-start; }
+.st-key-suggest .stButton button:hover { border-color: #a5b4fc; background: #eef2ff; color: #4338ca; }
+
+/* ---------- Buttons, inputs, forms ---------- */
+.stButton button, .stFormSubmitButton button, .stDownloadButton button, .stLinkButton a { border-radius: 10px; font-weight: 600; }
+[data-testid="stForm"] { background: #fff; border-radius: 18px; padding: 22px; }
+.st-key-jdcard { background: #fff; }
+
+/* ---------- Interviews ---------- */
+.iv { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
+      padding: 12px 14px; margin-bottom: 10px; transition: border-color .15s ease; }
+.iv:hover { border-color: #c7d2fe; }
+.iv-date { width: 52px; height: 52px; border-radius: 12px; background: #eef2ff; color: #4f46e5; display: flex;
+           flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; }
+.iv-date span { font-size: .62rem; font-weight: 700; letter-spacing: .1em; }
+.iv-date b { font-size: 1.3rem; font-weight: 800; line-height: 1; }
+.iv-body { flex: 1; min-width: 0; }
+.iv-email { font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iv-meta { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: #64748b; margin-top: 2px; }
+
+/* ---------- Sidebar ---------- */
+.side-brand { display: flex; align-items: center; gap: 14px; padding: 4px 0 20px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.logo { width: 46px; height: 46px; border-radius: 14px !important; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #fff;
+        background: linear-gradient(135deg, #6366f1, #d946ef); box-shadow: 0 8px 20px -6px rgba(99,102,241,.65); }
+.wordmark { font-weight: 800; font-size: 1.45rem; letter-spacing: -.035em; color: #ffffff; line-height: 1.05; white-space: nowrap; }
+.wm-light { font-weight: 400; color: #cbd5e1; }
+.side-sub { font-size: .66rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #a5b4fc; margin-top: 5px; white-space: nowrap; }
+.side-label { font-size: .68rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #64748b; margin: 26px 0 8px; }
+.side-card { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); border-radius: 14px; padding: 16px; }
+.side-card .chip-neutral { background: rgba(99,102,241,.16); color: #c7d2fe; border-color: rgba(129,140,248,.28); }
+.side-card .muted, .side-hint { color: #94a3b8; font-size: .82rem; line-height: 1.5; }
+.cand-head { display: flex; gap: 12px; align-items: center; }
+.avatar { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+          font-weight: 700; color: #fff; background: linear-gradient(135deg, #6366f1, #d946ef); flex-shrink: 0; }
+.cand-name { font-weight: 600; color: #f8fafc; }
+.cand-head .muted, .cand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-card .section-label { color: #64748b; margin-top: 14px; }
+.side-foot { font-size: .72rem; color: #475569; margin-top: 28px; }
+</style>
+""")
+
+
+# ===============================
+# DATABASE
+# ===============================
+@st.cache_resource
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect("recruitbot.db", check_same_thread=False)
+    conn.execute("""CREATE TABLE IF NOT EXISTS candidates
+                    (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT, email TEXT, skills TEXT, parsed_resume TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS interviews
+                    (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     candidate_email TEXT, interview_date TEXT, interview_time TEXT)""")
+    conn.commit()
+    return conn
+
+
+conn = get_conn()
+
+
+def add_candidate_to_db(candidate):
+    conn.execute("INSERT INTO candidates (name, email, skills, parsed_resume) VALUES (?, ?, ?, ?)",
+                 (candidate["name"], candidate["email"],
+                  ", ".join(candidate["skills"]) or "Not Found", candidate["parsed_resume"]))
+    conn.commit()
+
+
+def schedule_interview(email, interview_date, interview_time):
+    conn.execute("INSERT INTO interviews (candidate_email, interview_date, interview_time) VALUES (?, ?, ?)",
+                 (email, interview_date, interview_time))
+    conn.commit()
+
+
+def scalar(query, params=()):
+    return conn.execute(query, params).fetchone()[0]
+
+
+def split_skills(value):
+    return [] if not value or value == "Not Found" else [s.strip() for s in value.split(",") if s.strip()]
+
+
+# ===============================
+# PARSING & MATCHING
+# ===============================
+SKILLS = ["Python", "Java", "SQL", "C++", "Machine Learning", "AI", "JavaScript", "React", "Angular",
+          "Node.js", "HTML", "CSS", "Docker", "Kubernetes", "AWS", "Lambda", "S3", "Azure", "GCP",
+          "Cloud", "Agile", "Scrum", "Project Management"]
+_CANONICAL = {s.lower(): s for s in SKILLS}
+# Whole-word matching so "AI" doesn't match inside "maintain" and "Java" doesn't match inside "JavaScript".
+_SKILL_RE = re.compile(
+    r"(?<![\w+#])(" + "|".join(re.escape(s) for s in sorted(SKILLS, key=len, reverse=True)) + r")(?![\w+#])",
+    re.IGNORECASE,
+)
+
+
+def extract_skills(text):
+    found = {_CANONICAL[m.lower()] for m in _SKILL_RE.findall(text)}
+    return [s for s in SKILLS if s in found]
+
+
 def parse_resume_text(text):
-    """Extract candidate info from raw text and stem skills."""
-    
-    # Extract name, email, and a comprehensive list of potential skills
     name = re.findall(r"([A-Z][a-z]+\s[A-Z][a-z]+)", text)
     email = re.findall(r"[\w\.-]+@[\w\.-]+", text)
-    
-    # A more comprehensive list of tech keywords to find
-    skills_keywords = re.findall(r"(Python|Java|SQL|C\+\+|Machine Learning|AI|JavaScript|React|Angular|Node\.js|HTML|CSS|Docker|Kubernetes|AWS|Azure|GCP|Cloud|Agile|Scrum|Project Management)", text, re.IGNORECASE)
-
-    # Initialize the Porter Stemmer
-    ps = PorterStemmer()
-    
-    # Stem each found skill and remove duplicates
-    stemmed_skills = [ps.stem(skill) for skill in skills_keywords]
-    unique_stemmed_skills = sorted(list(set(stemmed_skills)))
-
     return {
         "name": name[0] if name else "Not Found",
         "email": email[0] if email else "Not Found",
-        "skills": ", ".join(unique_stemmed_skills) if unique_stemmed_skills else "Not Found",
-        "parsed_resume": text[:500]  # store snippet
+        "skills": extract_skills(text),
+        "parsed_resume": text[:500],
     }
 
+
 def parse_pdf(file):
-    pdf = PdfReader(file)
-    text = ""
-    for page in pdf.pages:
-        text += page.extract_text() or ""
-    return text
+    return "".join(page.extract_text() or "" for page in PdfReader(file).pages)
+
 
 def parse_docx(file):
-    doc = docx.Document(file)
-    text = "\n".join([p.text for p in doc.paragraphs])
-    return text
+    return "\n".join(p.text for p in docx.Document(file).paragraphs)
 
-def add_candidate_to_db(candidate):
-    c.execute("INSERT INTO candidates (name,email,skills,parsed_resume) VALUES (?,?,?,?)",
-              (candidate["name"], candidate["email"], candidate["skills"], candidate["parsed_resume"]))
-    conn.commit()
-
-def schedule_interview(email, date, time):
-    c.execute("INSERT INTO interviews (candidate_email, interview_date, interview_time) VALUES (?,?,?)",
-              (email, date, time))
-    conn.commit()
-
-# ===============================
-# FAQ MODULE
-# ===============================
-faq_responses = {
-    "what are the roles open": "please visit https://www.iconma.com/career for open positions",
-    "application status": "You can track your application status via our career portal or by contacting HR.",
-    "resume shortlisted": "RecruitBot will notify you once your resume is shortlisted for the next round.",
-    "skills required": "The skills vary by role, but common ones include Python, SQL, Java, and problem-solving.",
-    "process timeline": "The typical hiring process takes 2–3 weeks including interviews and feedback.",
-    "pay range": "Compensation is role-dependent. RecruitBot can provide details once you reach the HR round.",
-    "visa": "Yes, we accept H1B and OPT candidates depending on the client’s requirements.",
-    "client": "The client details will be disclosed once you progress to the next stage of hiring."
-}
-
-def get_faq_response(user_query):
-    """Check if user query matches an FAQ."""
-    for keyword, answer in faq_responses.items():
-        if keyword in user_query.lower():
-            return answer
-    return None
 
 def find_job_matches(candidate_skills, jd_text):
-    """Finds matching skills between candidate and job description."""
-    ps = PorterStemmer()
-    
-    # Extract and stem skills from the job description
-    jd_skills_keywords = re.findall(r"(Python|Java|SQL|C\+\+|Machine Learning|AI||JavaScript|React|Angular|Node\.js|HTML|CSS|Docker|Kubernetes|AWS|Lambda|S3|Cloud|Agile|Scrum|Project Management)", jd_text, re.IGNORECASE)
-    jd_stemmed_skills = {ps.stem(skill) for skill in jd_skills_keywords}
-    
-    # Get the candidate's skills, split and stem them
-    candidate_list = [s.strip() for s in candidate_skills.split(",")]
-    candidate_stemmed_skills = {ps.stem(skill) for skill in candidate_list}
+    """Return (jd_skills, matched, missing, score%) for a candidate against a job description."""
+    jd_skills = extract_skills(jd_text)
+    matched = [s for s in jd_skills if s in candidate_skills]
+    missing = [s for s in jd_skills if s not in candidate_skills]
+    score = round(100 * len(matched) / len(jd_skills)) if jd_skills else 0
+    return jd_skills, matched, missing, score
 
-    # Find the intersection of the two sets
-    matching_skills = list(candidate_stemmed_skills.intersection(jd_stemmed_skills))
-    
-    return matching_skills
 
 # ===============================
-# STREAMLIT APP
+# CHATBOT
 # ===============================
-st.set_page_config(page_title="RecruitBot", page_icon="🤖", layout="wide")
+faq_responses = {
+    "what are the roles open": f"Please visit [ICONMA Careers]({CAREERS_URL}) for open positions.",
+    "application status": "You can track your application status via our career portal or by contacting HR.",
+    "resume shortlisted": "Ethic Core will notify you once your resume is shortlisted for the next round.",
+    "skills required": "The skills vary by role, but common ones include Python, SQL, Java, and problem-solving.",
+    "process timeline": "The typical hiring process takes 2–3 weeks including interviews and feedback.",
+    "pay range": "Compensation is role-dependent. Ethic Core can provide details once you reach the HR round.",
+    "visa": "Yes, we accept H1B and OPT candidates depending on the client’s requirements.",
+    "client": "The client details will be disclosed once you progress to the next stage of hiring.",
+}
 
-st.title("🤖 RecruitBot - ICONMA Recruiter Assistant. How can I help you?")
 
-# Chat-style container
+def bot_reply(user_input):
+    q = user_input.lower()
+    for keyword, answer in faq_responses.items():
+        if keyword in q:
+            return answer
+
+    if "hello" in q or q.strip() in {"hi", "hey"}:
+        return ("Hello! I’m Ethic Core. I can parse resumes, check job matches, answer FAQs, "
+                "and schedule initial conversations with recruiters.")
+    if "schedule" in q or "interview" in q:
+        return "Sure! Open the **Schedule** tab to book an interview slot with a recruiter."
+    if "job" in q or "jd" in q or "match" in q:
+        candidate = st.session_state.get("candidate")
+        jd_text = st.session_state.get("jd_text", "")
+        if not jd_text.strip():
+            return "Paste a job description in the **Job Match** tab and I’ll compare it with your resume."
+        if not candidate:
+            return "Please upload your resume in the sidebar first so I can check the match."
+        _, matched, missing, score = find_job_matches(candidate["skills"], jd_text)
+        if not matched:
+            return "I couldn't find any matching skills between your resume and the job description."
+        reply = f"Your profile is a **{score}% match** — matching skills: **{', '.join(matched)}**."
+        if missing:
+            reply += f" Worth highlighting or building: {', '.join(missing)}."
+        return reply
+    if "resume" in q or "upload" in q:
+        return "Please upload your resume (PDF or DOCX) using the panel on the left."
+    return ("I didn't quite get that. Try asking about open roles, the hiring timeline or visas — "
+            "or upload your resume to check a job match.")
+
+
+def handle_message(text):
+    st.session_state.messages.append({"role": "user", "content": text})
+    st.session_state.messages.append({"role": "assistant", "content": bot_reply(text)})
+
+
 if "messages" not in st.session_state:
-    st.session_state.messages = []
-    # Add the initial greeting message
-    st.session_state.messages.append({"role": "assistant", "content": "Hi there, this is ICONMA's Recruit assist. Are you looking for a job?"})
+    st.session_state.messages = [{
+        "role": "assistant",
+        "content": "Hi there, I'm Ethic Core. Are you looking for a job?",
+    }]
 
-# Display previous messages
-for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        st.markdown(msg["content"])
-
-# User input (Chat box)
-if user_input := st.chat_input("Ask RecruitBot anything (resume, jobs, FAQs, interviews)..."):
-    st.session_state.messages.append({"role": "user", "content": user_input})
-
-    # Default response
-    response = "I didn't understand that. Try uploading your resume, checking jobs, FAQs or I can schedule a call with the recruiter"
-
-    # First check FAQs
-    faq_answer = get_faq_response(user_input)
-    if faq_answer:
-        response = faq_answer
-    else:
-        # Simple rule-based fallback
-        if "hello" in user_input.lower():
-            response = "Hello! I’m RecruitBot 👋. I can help you parse resumes, check job matches, FAQs, and schedule intial conversations with the recruiters."
-        elif "schedule" in user_input.lower():
-            response = "Sure! Please provide candidate email, date, and availability in the sidebar."
-        elif "job" in user_input.lower() or "jd" in user_input.lower():
-            if 'jd_text' in st.session_state and st.session_state.jd_text:
-                if 'candidate' in st.session_state:
-                    matching_skills = find_job_matches(st.session_state.candidate['skills'], st.session_state.jd_text)
-                    if matching_skills:
-                        response = f"I found the following matching skills: **{', '.join(matching_skills)}**. Your profile looks like a good match! 🚀"
-                    else:
-                        response = "I couldn't find any matching skills between your resume and the job description. 🤔"
-                else:
-                    response = "Please upload your resume first to check for job matches."
-            else:
-                response = "Please paste the Job Description in the sidebar and I’ll compare it with your uploaded resume."
-        elif "resume" in user_input.lower():
-            response = "Please upload your resume (PDF or DOCX) using the sidebar."
-
-    st.session_state.messages.append({"role": "assistant", "content": response})
-
-    with st.chat_message("assistant"):
-        st.markdown(response)
 
 # ===============================
-# SIDEBAR FEATURES
+# UI COMPONENTS
 # ===============================
-st.sidebar.header("📂 RecruitBot Features")
+def chips(items, kind):
+    mark = {"ok": icon("check", 13), "miss": icon("x", 13)}.get(kind, "")
+    return "".join(f'<span class="chip chip-{kind}">{mark}{html.escape(i)}</span>' for i in items)
 
-# Resume upload
-resume_file = st.sidebar.file_uploader("Upload Resume (PDF/DOCX)", type=["pdf", "docx"])
-if resume_file:
-    if resume_file.type == "application/pdf":
-        text = parse_pdf(resume_file)
-    else:
-        text = parse_docx(resume_file)
 
-    candidate = parse_resume_text(text)
-    add_candidate_to_db(candidate)
-    st.session_state.candidate = candidate # Store candidate data in session state
+def section_header(title, subtitle):
+    render(f'<div class="sh"><div class="sh-t">{title}</div><div class="sh-s">{subtitle}</div></div>')
 
-    st.sidebar.success("Resume parsed and candidate data added to the database!")
-    st.sidebar.write("### Candidate Profile")
-    st.sidebar.json(candidate)
 
-st.sidebar.markdown("---")
+def empty_state(icon_name, title, text):
+    render(f"""<div class="panel empty"><div class="empty-ic">{icon(icon_name, 24)}</div>
+               <div class="sh-t">{title}</div><div class="sh-s">{text}</div></div>""")
 
-# Job Description paste area
-st.sidebar.subheader("📄 Job Description")
-jd_text = st.sidebar.text_area("Paste the Job Description here:", height=300, key="jd_text")
 
-if st.sidebar.button("Check Job Match"):
-    if 'candidate' in st.session_state and st.session_state.candidate:
-        if jd_text:
-            matching_skills = find_job_matches(st.session_state.candidate['skills'], jd_text)
-            if matching_skills:
-                st.sidebar.success(f"Found **{len(matching_skills)}** matching skills!")
-                st.sidebar.info(f"Matching skills: {', '.join(matching_skills)}")
-            else:
-                st.sidebar.warning("No matching skills found.")
+def kpi(label, value, caption, icon_name, tone):
+    return f"""<div class="kpi"><div class="kpi-top"><span class="kpi-label">{label}</span>
+               <span class="kpi-ic t-{tone}">{icon(icon_name)}</span></div>
+               <div class="kpi-value">{value}</div><div class="kpi-cap">{caption}</div></div>"""
+
+
+def stepper(steps):
+    """Horizontal progress: done steps are green, the first unfinished one is highlighted."""
+    current = next((i for i, (_, done) in enumerate(steps) if not done), None)
+    parts = []
+    for i, (label, done) in enumerate(steps):
+        state = "done" if done else ("next" if i == current else "")
+        badge = icon("check", 14) if done else i + 1
+        if i:
+            parts.append(f'<div class="st-line {"done" if steps[i - 1][1] else ""}"></div>')
+        parts.append(f'<div class="st-step {state}"><div class="st-num">{badge}</div>{label}</div>')
+    return f'<div class="stepper">{"".join(parts)}</div>'
+
+
+# ===============================
+# SIDEBAR
+# ===============================
+with st.sidebar:
+    render(f"""<div class="side-brand"><div class="logo">{icon("core", 26)}</div>
+               <div><div class="wordmark"><span class="wm-light">Ethic</span> Core</div><div class="side-sub">Talent Intelligence</div></div></div>
+               <div class="side-label">Candidate resume</div>""")
+    resume_file = st.file_uploader("Upload Resume (PDF/DOCX)", type=["pdf", "docx"],
+                                   label_visibility="collapsed")
+
+    # Parse each uploaded file once, not on every rerun.
+    if resume_file and st.session_state.get("resume_file_id") != resume_file.file_id:
+        try:
+            text = parse_pdf(resume_file) if resume_file.type == "application/pdf" else parse_docx(resume_file)
+        except Exception as exc:  # corrupt or unreadable file
+            st.error(f"Couldn't read that file: {exc}")
         else:
-            st.sidebar.error("Please paste a job description to check for matches.")
+            candidate = parse_resume_text(text)
+            add_candidate_to_db(candidate)
+            st.session_state.candidate = candidate
+            st.session_state.resume_file_id = resume_file.file_id
+            st.toast("Resume parsed and saved", icon=":material/check_circle:")
+
+    cand = st.session_state.get("candidate")
+    if cand:
+        render('<div class="side-label">Extracted profile</div>')
+        initials = "".join(w[0] for w in cand["name"].split()[:2]).upper() if cand["name"] != "Not Found" else "?"
+        skills_html = chips(cand["skills"], "neutral") or '<span class="muted">No tracked skills detected</span>'
+        render(f"""<div class="side-card"><div class="cand-head"><div class="avatar">{html.escape(initials)}</div>
+                   <div style="min-width:0"><div class="cand-name">{html.escape(cand["name"])}</div>
+                   <div class="muted">{html.escape(cand["email"])}</div></div></div>
+                   <div class="section-label">Skills · {len(cand["skills"])}</div><div>{skills_html}</div></div>""")
+
+    render('<div class="side-label">Resources</div>')
+    st.link_button("ICONMA Careers", CAREERS_URL, icon=":material/open_in_new:", width="stretch")
+    render('<div class="side-foot">Ethic Core v2.0 · Data stored locally</div>')
+
+
+# ===============================
+# HEADER: top bar, hero, KPIs
+# ===============================
+has_resume = bool(st.session_state.get("candidate"))
+has_jd = bool(st.session_state.get("jd_text", "").strip())
+today = date.today().isoformat()
+n_candidates = scalar("SELECT COUNT(*) FROM candidates")
+n_interviews = scalar("SELECT COUNT(*) FROM interviews")
+n_upcoming = scalar("SELECT COUNT(*) FROM interviews WHERE interview_date >= ?", (today,))
+skill_counts = [len(split_skills(s)) for (s,) in conn.execute("SELECT skills FROM candidates")]
+avg_skills = f"{sum(skill_counts) / len(skill_counts):.1f}" if skill_counts else "—"
+
+render(f"""
+<div class="topbar">
+  <div class="crumbs"><b>Ethic Core</b><span>/</span>Recruiter Assistant</div>
+  <div class="status"><span class="dot"></span>Assistant online</div>
+</div>
+<div class="hero"><div class="hero-grid"></div>
+  <div class="hero-inner">
+    <div class="hero-row">
+      <div>
+        <div class="hero-title">Hire on merit. <span class="grad">Match on skills.</span></div>
+        <div class="hero-sub">Resumes parsed in seconds and scored purely on skills — no bias, just fit.</div>
+      </div>
+      <a class="btn-light" href="{CAREERS_URL}" target="_blank">Explore open roles {icon("arrow", 16)}</a>
+    </div>
+    {stepper([("Upload your resume", has_resume), ("Add a job description", has_jd),
+              ("Get your match score", has_resume and has_jd)])}
+  </div>
+</div>
+<div class="kpis">
+  {kpi("Candidates", n_candidates, "Profiles parsed to date", "users", "indigo")}
+  {kpi("Interviews booked", n_interviews, "All-time bookings", "calendar", "emerald")}
+  {kpi("Upcoming", n_upcoming, "Scheduled from today", "clock", "amber")}
+  {kpi("Avg. skills / profile", avg_skills, f"Out of {len(SKILLS)} tracked skills", "layers", "fuchsia")}
+</div>
+""")
+
+tab_chat, tab_match, tab_schedule, tab_db = st.tabs([
+    ":material/forum: Assistant", ":material/target: Job Match",
+    ":material/event: Schedule", ":material/group: Candidates"])
+
+
+# ===============================
+# ASSISTANT TAB
+# ===============================
+with tab_chat:
+    chat_col, side_col = st.columns([2.1, 1], gap="large")
+
+    with side_col:
+        with st.container(border=True, key="suggest"):
+            section_header("Suggested questions", "Tap to ask instantly")
+            suggestions = [
+                (":material/work:", "What are the roles open?"),
+                (":material/schedule:", "What's the process timeline?"),
+                (":material/flight:", "Do you accept visa candidates?"),
+                (":material/payments:", "What is the pay range?"),
+                (":material/target:", "Check my job match"),
+            ]
+            for ic, prompt in suggestions:
+                if st.button(prompt, icon=ic, width="stretch"):
+                    handle_message(prompt)
+
+    with chat_col:
+        render(f"""<div class="chat-head"><div class="bot-av">{icon("core", 22)}</div>
+                   <div><div class="chat-name"><span class="wm-light">Ethic</span> Core</div>
+                   <div class="chat-status"><span class="dot"></span>Online · replies instantly</div></div></div>""")
+        with st.container(height=470, border=True, key="chatbox"):
+            for msg in st.session_state.messages:
+                with st.chat_message(msg["role"]):
+                    st.markdown(msg["content"])
+        if user_input := st.chat_input("Ask about roles, timelines, visas or your job match…"):
+            handle_message(user_input)
+            st.rerun()
+
+
+# ===============================
+# JOB MATCH TAB
+# ===============================
+with tab_match:
+    left, right = st.columns([1.1, 1], gap="large")
+    with left:
+        with st.container(border=True, key="jdcard"):
+            section_header("Job description", "Paste the role's description — analysis updates live")
+            jd_text = st.text_area("Job description", key="jd_text", height=330, label_visibility="collapsed",
+                                   placeholder="e.g. We're hiring a Senior Engineer with Python, AWS and Docker…")
+            detected = extract_skills(jd_text)
+            if detected:
+                render(f'<div class="section-label">Detected in JD · {len(detected)}</div>'
+                       f'<div>{chips(detected, "neutral")}</div>')
+
+    with right:
+        candidate = st.session_state.get("candidate")
+        if not candidate:
+            empty_state("file", "No resume yet", "Upload a resume from the left panel to start matching.")
+        elif not jd_text.strip():
+            empty_state("target", "Waiting for a job description", "Paste one on the left to see the match score.")
+        else:
+            jd_skills, matched, missing, score = find_job_matches(candidate["skills"], jd_text)
+            if not jd_skills:
+                empty_state("search", "No tracked skills found",
+                            "This description doesn't mention any of the skills Ethic Core tracks.")
+            else:
+                color, tone, verdict = (("#10b981", "good", "Strong match") if score >= 70 else
+                                        ("#f59e0b", "mid", "Partial match") if score >= 40 else
+                                        ("#ef4444", "low", "Low match"))
+                render(f"""
+                <div class="panel">
+                  <div class="panel-head">
+                    <div><div class="sh-t">Match analysis</div>
+                    <div class="sh-s">{html.escape(candidate["name"])} vs. this job description</div></div>
+                    <span class="badge badge-{tone}">{verdict}</span>
+                  </div>
+                  <div class="score-row">
+                    <div class="ring-wrap">
+                      <div class="ring" style="background: conic-gradient({color} {score * 3.6}deg, #eef2f7 0deg);"></div>
+                      <div class="ring-label"><b>{score}%</b><span>skill coverage</span></div>
+                    </div>
+                    <div class="minis">
+                      <div class="mini"><b>{len(jd_skills)}</b><span>Required</span></div>
+                      <div class="mini"><b style="color:#059669">{len(matched)}</b><span>Matched</span></div>
+                      <div class="mini"><b style="color:#dc2626">{len(missing)}</b><span>Gaps</span></div>
+                    </div>
+                  </div>
+                  <div class="section-label">Matching skills</div>
+                  <div>{chips(matched, "ok") or '<span class="muted">None yet</span>'}</div>
+                  <div class="section-label">Gaps to address</div>
+                  <div>{chips(missing, "miss") or '<span class="muted">No gaps — full coverage</span>'}</div>
+                </div>
+                """)
+
+
+# ===============================
+# SCHEDULE TAB
+# ===============================
+with tab_schedule:
+    form_col, list_col = st.columns([1, 1.15], gap="large")
+    with form_col:
+        with st.form("schedule_form", border=True):
+            section_header("Book an interview", "Reserve a slot with a recruiter")
+            candidate = st.session_state.get("candidate") or {}
+            default_email = candidate.get("email", "") if candidate.get("email") != "Not Found" else ""
+            email = st.text_input("Candidate email", value=default_email, placeholder="name@company.com")
+            c1, c2 = st.columns(2)
+            interview_date = c1.date_input("Date", min_value=date.today())
+            interview_time = c2.time_input("Time", value=time(10, 0), step=1800)
+            submitted = st.form_submit_button("Confirm booking", type="primary", icon=":material/event_available:",
+                                              width="stretch")
+        if submitted:
+            if not re.fullmatch(r"[\w\.+-]+@[\w-]+\.[\w\.-]+", email.strip()):
+                st.error("Please enter a valid email address.", icon=":material/error:")
+            else:
+                schedule_interview(email.strip(), interview_date.isoformat(), interview_time.strftime("%H:%M"))
+                st.success(f"Interview booked for **{interview_date:%a, %d %b %Y}** at **{interview_time:%H:%M}**",
+                           icon=":material/check_circle:")
+
+    with list_col:
+        upcoming = conn.execute(
+            "SELECT candidate_email, interview_date, interview_time FROM interviews "
+            "WHERE interview_date >= ? ORDER BY interview_date, interview_time LIMIT 8", (today,)).fetchall()
+        section_header("Upcoming interviews", f"{n_upcoming} scheduled from today")
+        if not upcoming:
+            empty_state("calendar", "Nothing scheduled", "Confirmed bookings will appear here.")
+        else:
+            cards = ""
+            for iv_email, iv_date, iv_time in upcoming:
+                d = date.fromisoformat(iv_date)
+                cards += f"""<div class="iv"><div class="iv-date"><span>{d:%b}</span><b>{d.day}</b></div>
+                             <div class="iv-body"><div class="iv-email">{html.escape(iv_email)}</div>
+                             <div class="iv-meta">{icon("clock", 13)} {d:%A} · {html.escape(iv_time)}</div></div>
+                             <span class="badge badge-good">Confirmed</span></div>"""
+            render(cards)
+
+
+# ===============================
+# CANDIDATES TAB
+# ===============================
+with tab_db:
+    df = pd.read_sql_query(
+        "SELECT id AS ID, name AS Name, email AS Email, skills AS Skills FROM candidates ORDER BY id DESC", conn)
+    head_col, search_col, export_col = st.columns([1.4, 1.4, 0.6], vertical_alignment="center")
+    with head_col:
+        section_header("Candidate database", f"{len(df)} profiles parsed")
+    with search_col:
+        search = st.text_input("Search", placeholder="Search name, email or skill…",
+                               icon=":material/search:", label_visibility="collapsed")
+    with export_col:
+        st.download_button("Export CSV", df.to_csv(index=False), "candidates.csv", "text/csv",
+                           icon=":material/download:", width="stretch", disabled=df.empty)
+
+    if df.empty:
+        empty_state("inbox", "No candidates yet", "Parsed resumes will be listed here.")
     else:
-        st.sidebar.error("Please upload your resume first.")
+        if search:
+            mask = df[["Name", "Email", "Skills"]].apply(
+                lambda col: col.str.contains(search, case=False, na=False, regex=False)).any(axis=1)
+            df = df[mask]
+        df["Skills"] = df["Skills"].apply(split_skills)
+        st.dataframe(df, hide_index=True, width="stretch", height=420, column_config={
+            "ID": st.column_config.NumberColumn(width="small"),
+            "Name": st.column_config.TextColumn(width="medium"),
+            "Email": st.column_config.TextColumn(width="medium"),
+            "Skills": st.column_config.ListColumn(width="large"),
+        })
