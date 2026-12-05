@@ -60,6 +60,11 @@ The **Candidates** tab lists one row per person with initials, name, email, skil
 - **Export** the list as CSV
 - **Delete** a candidate (with confirmation)
 
+### 🔐 Recruiter sign-in
+- The app opens on a **Sign in** screen; nothing is visible until you enter an allowed email
+- Only emails on the `ALLOWED_EMAILS` list get in (no public sign-up, no password)
+- **Sign out** button in the sidebar; removing an account signs that person out on their next click
+
 ### 📊 Dashboard
 KPI cards show total candidates, interviews booked, upcoming interviews, and average skills per profile.
 
@@ -71,6 +76,9 @@ KPI cards show total candidates, interviews booked, upcoming interviews, and ave
 Recruitbot/
 ├── recruitbot.py                 # The Ethic Core Streamlit app (UI, parsing, matching, database)
 ├── mailer.py                     # Interview confirmation emails + calendar invites via Gmail SMTP
+├── auth.py                       # Email-only sign-in (allowed-email list)
+├── site/                         # Static homepage for ethicruit.com (hosted as a Render Static Site)
+├── tests/                        # pytest suite (matching, candidates, email, sign-in, app)
 ├── requirements.txt              # Python dependencies
 ├── .streamlit/
 │   ├── config.toml               # Theme (colours, font, dark sidebar)
@@ -100,7 +108,18 @@ pip install -r requirements.txt
 streamlit run recruitbot.py
 ```
 
-Open **http://localhost:8501**. The app works without any settings; only interview emails need the setup below.
+Open **http://localhost:8501**. Before you can get past the sign-in screen, add your email to `ALLOWED_EMAILS` (below).
+
+---
+
+## 🔐 Sign-in setup
+
+Sign-in is **email only**: anyone who types an email on the list gets in. List the allowed emails, comma separated:
+
+- **Locally:** in `.streamlit/secrets.toml` add `ALLOWED_EMAILS = "you@company.com, teammate@company.com"`
+- **On Render:** open the app service → **Environment** → add the variable `ALLOWED_EMAILS` with the same comma-separated list → **Save**
+
+To give or remove access, edit the list. The emails are kept in settings, not in the code, so they aren't published in this public repo, and they survive the free plan's data resets.
 
 ---
 
@@ -136,7 +155,7 @@ Emails are sent from a Gmail account using a **Google App Password**, a 16-lette
    |---|---|
    | Build command | `pip install -r requirements.txt` |
    | Start command | `streamlit run recruitbot.py --server.port $PORT --server.address 0.0.0.0 --server.headless true` |
-   | Environment variables | `PYTHON_VERSION=3.12.7`, plus the email settings above (`GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, …) |
+   | Environment variables | `PYTHON_VERSION=3.12.7`, `ALLOWED_EMAILS` (who can sign in), plus the email settings above (`GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, …) |
 
 3. Every push to `main` redeploys automatically.
 
@@ -166,7 +185,8 @@ Emails are sent from a Gmail account using a **Google App Password**, a 16-lette
 - **Name and email extraction are heuristic.** The first capitalised word pair (which could be a heading) is taken as the name.
 - **Skill detection is keyword-based** and limited to the 23 tracked skills.
 - **Deleting an interview doesn't notify the candidate**, and doesn't remove the event from their calendar.
-- **CI has no tests yet.** The GitHub Actions workflow runs `pytest`, but there are no test files in the repo.
+- **Sign-in lasts one browser session.** Refreshing the page or closing the tab asks you to sign in again.
+- **Email-only sign-in is not real security.** Anyone who knows an allowed email can get in. For real protection, switch to Google sign-in or emailed one-time codes.
 
 ---
 
@@ -175,5 +195,4 @@ Emails are sent from a Gmail account using a **Google App Password**, a 16-lette
 - Cancellation / reschedule emails that update the candidate's calendar
 - Hosted database for persistent data in production
 - Expandable skill list and smarter (AI-assisted) resume parsing
-- Recruiter login
-- Unit tests for parsing, matching and email building
+- "Sign in with Google" or emailed one-time codes, and "stay signed in"

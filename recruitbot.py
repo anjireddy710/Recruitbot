@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 from PyPDF2 import PdfReader
 
+from auth import check_email, parse_emails
 from mailer import EmailError, Interview, MailConfig, send_interview_confirmation
 
 st.set_page_config(page_title="Ethic Core · Talent Intelligence Platform", page_icon=":material/hexagon:", layout="wide")
@@ -62,6 +63,8 @@ _ICONS = {  # Lucide icon paths (24x24, stroke-based)
     "file": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
     "target": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    "mail": '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/>',
+    "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     "inbox": '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
 }
 
@@ -276,8 +279,164 @@ footer, [data-testid="stAppDeployButton"], [data-testid="stDecoration"] { displa
 .cand-head .muted, .cand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-card .section-label { color: #64748b; margin-top: 14px; }
 .side-foot { font-size: .72rem; color: #475569; margin-top: 28px; }
+.side-user { display: flex; align-items: center; gap: 10px; margin-top: 28px; padding: 10px 12px; border-radius: 12px;
+             background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.side-user .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: .8rem; }
+.side-user .who { min-width: 0; color: #cbd5e1; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 """)
+
+
+# ===============================
+# SIGN-IN
+# ===============================
+ALLOWED = parse_emails(setting("ALLOWED_EMAILS"))
+
+
+LOGIN_CSS = """
+<style>
+header[data-testid="stHeader"] { display: none; }
+.block-container { padding-top: 1.6rem !important; padding-bottom: 1.6rem !important; max-width: 1220px; }
+
+/* Left: brand panel */
+.lg-hero { position: relative; overflow: hidden; min-height: min(820px, calc(100vh - 3.4rem)); border-radius: 26px; padding: 40px 46px;
+           display: flex; flex-direction: column; color: #e2e8f0;
+           background: radial-gradient(900px 420px at -10% -10%, rgba(99,102,241,.55), transparent 60%),
+                       radial-gradient(700px 380px at 110% 110%, rgba(217,70,239,.40), transparent 60%),
+                       linear-gradient(160deg, #0b1020 0%, #111735 55%, #1a1240 100%); }
+.lg-hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .35;
+                  background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+                                    linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+                  background-size: 44px 44px; mask-image: radial-gradient(ellipse at 30% 20%, #000 20%, transparent 75%); }
+.lg-hero > * { position: relative; z-index: 1; }
+.lg-brand { display: flex; align-items: center; gap: 16px; }
+.lg-logo { width: 60px; height: 60px; border-radius: 17px; display: flex; align-items: center; justify-content: center; color: #fff;
+           background: linear-gradient(135deg, #6366f1, #d946ef); animation: lg-glow 3.6s ease-in-out infinite; }
+.lg-word { font-size: 2.15rem; font-weight: 800; letter-spacing: -.025em; line-height: 1.05; color: transparent;
+           background: linear-gradient(110deg, #a5b4fc 0%, #a5b4fc 32%, #ffffff 42%, #fdf4ff 50%, #ffffff 58%, #a5b4fc 68%, #a5b4fc 100%);
+           background-size: 250% 100%; -webkit-background-clip: text; background-clip: text;
+           animation: lg-shine 3.2s ease-in-out infinite; filter: drop-shadow(0 0 16px rgba(196,181,253,.45)); }
+.lg-word span { font-weight: 400; }
+@keyframes lg-shine { 0% { background-position: 100% 0; } 55%, 100% { background-position: 0% 0; } }
+@keyframes lg-glow { 0%, 100% { box-shadow: 0 10px 28px rgba(139,92,246,.45); }
+                     50% { box-shadow: 0 10px 34px rgba(217,70,239,.70), 0 0 0 6px rgba(165,180,252,.10); } }
+@media (prefers-reduced-motion: reduce) { .lg-word, .lg-logo { animation: none; } }
+.lg-tag { font-size: .74rem; font-weight: 600; letter-spacing: .22em; margin-top: 4px; text-transform: uppercase; color: #a5b4fc; }
+.lg-main { margin: auto 0; padding: 40px 0 28px; }
+.lg-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: .76rem; font-weight: 600;
+           color: #c7d2fe; background: rgba(99,102,241,.16); border: 1px solid rgba(129,140,248,.30); }
+.lg-pill i { width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52,211,153,.18); }
+.lg-h1 { font-size: 2.65rem; line-height: 1.08; font-weight: 800; letter-spacing: -.03em; color: #fff; margin: 18px 0 14px; }
+.lg-h1 em { font-style: normal; background: linear-gradient(90deg, #a5b4fc, #f0abfc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lg-sub { font-size: 1.02rem; line-height: 1.6; color: #a8b3cf; max-width: 440px; margin: 0; }
+.lg-feats { display: grid; gap: 14px; margin-top: 30px; }
+.lg-feat { display: flex; align-items: center; gap: 14px; font-size: .94rem; color: #dbe2f3; }
+.lg-feat b { display: flex; width: 36px; height: 36px; border-radius: 10px; align-items: center; justify-content: center; flex-shrink: 0;
+             color: #c7d2fe; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.10); }
+.lg-card { display: flex; align-items: center; gap: 16px; margin-top: 34px; max-width: 420px; padding: 16px 18px; border-radius: 16px;
+           background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px); }
+.lg-score { font-size: 1.9rem; font-weight: 800; color: #34d399; letter-spacing: -.02em; }
+.lg-card .t { font-weight: 600; color: #fff; font-size: .92rem; }
+.lg-card .s { color: #94a3b8; font-size: .8rem; }
+.lg-bar { height: 6px; border-radius: 6px; background: rgba(255,255,255,.1); margin-top: 8px; overflow: hidden; }
+.lg-bar div { height: 100%; width: 83%; border-radius: 6px; background: linear-gradient(90deg, #34d399, #6ee7b7); }
+.lg-foot { display: flex; justify-content: space-between; font-size: .78rem; color: #6b7699; }
+
+/* Right: sign-in card */
+.lg-formhead { max-width: 400px; margin: 0 auto; }
+.lg-key { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
+          color: #6366f1; background: #eef2ff; border: 1px solid #e0e7ff; }
+.lg-eyebrow { margin-top: 22px; font-size: .74rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #6366f1; }
+.lg-title { font-size: 1.95rem; font-weight: 800; letter-spacing: -.02em; color: #0f172a; margin: 6px 0 8px; line-height: 1.15; }
+.lg-desc { color: #64748b; font-size: .98rem; margin: 0 0 24px; }
+.st-key-signin_wrap { max-width: 400px; margin: 0 auto; }
+.st-key-signin_wrap [data-testid="stForm"] { border: none; padding: 0; background: transparent; }
+.st-key-signin_wrap [data-testid="stWidgetLabel"] p { font-weight: 600; color: #334155; font-size: .88rem; }
+.st-key-signin_wrap [data-baseweb="input"] { height: 50px; border-radius: 12px; background: #fff; border: 1px solid #dbe1ea;
+                                             box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+.st-key-signin_wrap [data-baseweb="input"]:focus-within { border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99,102,241,.15); }
+.st-key-signin_wrap [data-baseweb="input"] > div, .st-key-signin_wrap input { background: #fff !important; }
+.st-key-signin_wrap input { font-size: 1rem; padding-left: 14px; }
+.st-key-signin_wrap [data-testid="stFormSubmitButton"] button { height: 50px; border-radius: 12px; border: none; font-weight: 700; font-size: 1rem;
+       background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 60%, #d946ef 100%); box-shadow: 0 10px 24px rgba(99,102,241,.32);
+       transition: transform .15s ease, box-shadow .15s ease; margin-top: 4px; }
+.st-key-signin_wrap [data-testid="stFormSubmitButton"] button:hover { transform: translateY(-1px); box-shadow: 0 14px 30px rgba(99,102,241,.40); }
+.lg-secure { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding: 12px 14px; border-radius: 12px;
+             background: #f8fafc; border: 1px solid #e2e8f0; color: #64748b; font-size: .82rem; line-height: 1.45; }
+.lg-secure svg { color: #10b981; flex-shrink: 0; }
+.lg-links { display: flex; justify-content: space-between; margin-top: 26px; font-size: .84rem; }
+.lg-links a { color: #6366f1 !important; text-decoration: none; font-weight: 600; }
+.lg-links span { color: #94a3b8; }
+@media (max-width: 900px) { .lg-hero { display: none; } }
+[data-testid="stElementContainer"]:has(style) { display: none; }
+@media (max-height: 860px) {
+  .lg-hero { padding: 30px 40px; }
+  .lg-main { padding: 22px 0 18px; }
+  .lg-h1 { font-size: 2.25rem; margin: 14px 0 10px; }
+  .lg-sub { font-size: .95rem; }
+  .lg-feats { gap: 10px; margin-top: 20px; }
+  .lg-feat b { width: 32px; height: 32px; }
+  .lg-card { margin-top: 22px; padding: 12px 16px; }
+  .lg-score { font-size: 1.6rem; }
+}
+</style>
+"""
+
+
+def sign_in_page():
+    st.markdown(LOGIN_CSS, unsafe_allow_html=True)
+    left, right = st.columns([1.12, 1], gap="large", vertical_alignment="center")
+    with left:
+        feats = "".join(f'<div class="lg-feat"><b>{icon(i, 18)}</b>{t}</div>' for i, t in [
+            ("target", "Skills-first match scores for every resume"),
+            ("calendar", "Interviews booked with calendar invites"),
+            ("shield", "Fair, consistent screening on merit")])
+        render(f"""<div class="lg-hero">
+          <div class="lg-brand"><div class="lg-logo">{icon("core", 32)}</div>
+            <div><div class="lg-word"><span>Ethic</span> Core</div><div class="lg-tag">Talent Intelligence</div></div></div>
+          <div class="lg-main">
+            <div class="lg-pill"><i></i>Recruiter workspace</div>
+            <div class="lg-h1">Hire on merit.<br><em>Match on skills.</em></div>
+            <p class="lg-sub">Parse resumes in seconds, score candidates against any job description,
+               and book interviews, all in one place.</p>
+            <div class="lg-feats">{feats}</div>
+            <div class="lg-card"><div class="lg-score">83%</div>
+              <div style="flex:1"><div class="t">Strong match · 5 of 6 skills</div>
+              <div class="s">Sample candidate vs. Senior Data Engineer</div><div class="lg-bar"><div></div></div></div></div>
+          </div>
+          <div class="lg-foot"><span>© 2026 Ethicruit</span><span>ethicruit.com</span></div>
+        </div>""")
+    with right:
+        render(f"""<div class="lg-formhead"><div class="lg-key">{icon("lock", 22)}</div>
+                   <div class="lg-eyebrow">Welcome back</div>
+                   <div class="lg-title">Sign in to Ethic Core</div>
+                   <p class="lg-desc">Enter your work email to open your recruiter workspace.</p></div>""")
+        with st.container(key="signin_wrap"):
+            if not ALLOWED:
+                st.warning("Sign-in isn't set up yet. Add the **ALLOWED_EMAILS** setting "
+                           "(in secrets.toml locally, or as an environment variable on Render).", icon=":material/lock:")
+                return
+            with st.form("signin_form", border=False):
+                email = st.text_input("Work email", placeholder="you@company.com", autocomplete="email")
+                submitted = st.form_submit_button("Continue", type="primary", icon=":material/arrow_forward:",
+                                                  width="stretch")
+            if submitted:
+                user = check_email(ALLOWED, email)
+                if user:
+                    st.session_state.auth_user = user
+                    st.rerun()
+                st.error("This email doesn't have access to Ethic Core.", icon=":material/error:")
+            render(f"""<div class="lg-secure">{icon("shield", 18)}
+                       <div>Access is limited to approved recruiter emails. Need access? Ask your Ethic Core admin.</div></div>
+                       <div class="lg-links"><a href="https://ethicruit.com" target="_self">← Back to ethicruit.com</a>
+                       <span>Ethic Core v2.0</span></div>""")
+
+
+# Removing someone from ALLOWED_EMAILS signs them out on their next click.
+if st.session_state.get("auth_user") not in ALLOWED:
+    st.session_state.pop("auth_user", None)
+    sign_in_page()
+    st.stop()
 
 
 # ===============================
@@ -578,6 +737,14 @@ with st.sidebar:
     render('<div class="side-label">Resources</div>')
     st.link_button("ICONMA Careers", CAREERS_URL, icon=":material/open_in_new:", width="stretch")
     st.link_button("LinkedIn Careers", LINKEDIN_URL, icon=":material/business_center:", width="stretch")
+    me = st.session_state.get("auth_user", "")
+    if me:
+        render(f"""<div class="side-user"><div class="avatar">{html.escape(me[0].upper())}</div>
+                   <div class="who">Signed in as<br><b>{html.escape(me)}</b></div></div>""")
+    if me and st.button("Sign out", icon=":material/logout:", key="sign_out", width="stretch"):
+        for k in list(st.session_state.keys()):
+            del st.session_state[k]
+        st.rerun()
     render('<div class="side-foot">Ethic Core v2.0 · Data stored locally</div>')
 
 
