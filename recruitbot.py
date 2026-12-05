@@ -428,7 +428,7 @@ def sign_in_page():
                 st.error("This email doesn't have access to Ethic Core.", icon=":material/error:")
             render(f"""<div class="lg-secure">{icon("shield", 18)}
                        <div>Access is limited to approved recruiter emails. Need access? Ask your Ethic Core admin.</div></div>
-                       <div class="lg-links"><a href="https://ethicruit.com" target="_self">← Back to ethicruit.com</a>
+                       <div class="lg-links"><span>Ethicruit · Talent Intelligence</span>
                        <span>Ethic Core v2.0</span></div>""")
 
 

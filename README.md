@@ -77,7 +77,7 @@ Recruitbot/
 ├── recruitbot.py                 # The Ethic Core Streamlit app (UI, parsing, matching, database)
 ├── mailer.py                     # Interview confirmation emails + calendar invites via Gmail SMTP
 ├── auth.py                       # Email-only sign-in (allowed-email list)
-├── site/                         # Static homepage for ethicruit.com (hosted as a Render Static Site)
+├── site/                         # ethicruit.com: redirects visitors to the app sign-in (Render Static Site)
 ├── tests/                        # pytest suite (matching, candidates, email, sign-in, app)
 ├── requirements.txt              # Python dependencies
 ├── .streamlit/
