@@ -145,7 +145,7 @@ def build_html(iv: Interview, cfg: MailConfig) -> str:
         rows.append(row.format("Where", e(iv.location)))
     button = ""
     if is_link:
-        button = (f'<a href="{e(iv.location)}" style="display:inline-block;margin-top:22px;background:#6366f1;'
+        button = (f'<a href="{e(iv.location)}" style="display:inline-block;margin-top:22px;background:#0d9488;'
                   f'color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;'
                   f'border-radius:10px">Join meeting</a>')
     notes = ""
@@ -158,9 +158,9 @@ def build_html(iv: Interview, cfg: MailConfig) -> str:
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:32px 12px">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0">
-  <tr><td style="background:#0b1020;padding:26px 32px">
+  <tr><td style="background:#0b1f3a;padding:26px 32px">
     <div style="font-size:22px;color:#ffffff;letter-spacing:-0.5px"><span style="font-weight:400;color:#cbd5e1">Ethic</span> <b>Core</b></div>
-    <div style="font-size:11px;font-weight:600;letter-spacing:1.5px;color:#a5b4fc;margin-top:4px">TALENT INTELLIGENCE</div>
+    <div style="font-size:11px;font-weight:600;letter-spacing:1.5px;color:#5eead4;margin-top:4px">TALENT INTELLIGENCE</div>
   </td></tr>
   <tr><td style="padding:32px">
     <div style="display:inline-block;background:#ecfdf5;color:#047857;font-size:12px;font-weight:600;padding:5px 12px;border-radius:999px">&#10003; Interview confirmed</div>
