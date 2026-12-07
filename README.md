@@ -1,4 +1,4 @@
-# ⬡ Ethic Core — Talent Intelligence
+# ⬡ Ethicruit — Talent Intelligence
 
 **Hire on merit. Match on skills.**
 
